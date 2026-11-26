@@ -42,6 +42,16 @@ The AI (planner chat, "Recommend me today's tasks", haiku; all in `lib/ai.ts`) c
 
 With neither, everything still works without AI: recommendations rank by priority and due date, the planner matches keywords, and the haiku is a fixed one.
 
+## GPT Live: talk to the board
+
+The **Live** button in the header (or `L`) opens a voice session with OpenAI's GPT Live. You talk, it answers out loud, and it changes the board for you: "start my day", "what should I work on?", "make the proposal Main", "mark the bank call done", "something came up: reply to the accountant", "push captions back to the to-do list", "end my day".
+
+- **How it's wired:** the browser's microphone and speaker connect straight to OpenAI over WebRTC. `/api/live` only opens the session, so the key never reaches the browser. The voice model (`gpt-live-1.1`) listens and speaks; a backend text model (`gpt-6-luna`) does the thinking and calls the board tools in `lib/live.ts`. Each tool call arrives in the browser and runs through the same flow functions and server actions as the buttons (`lib/liveActions.ts`), so a spoken change is optimistic, saved to Notion and undone on failure exactly like a click.
+- **What it can do:** read the board, recommend a day, set the plan and start the day, end the day, and on any task: done, blocked, unblock, make Main, idle, resume, delegate, take back, work on noise, move between Today / Task switch / to-do / Noise, add, rename, re-prioritise, set a due date, change status, split. It asks before ending the day, closing a mission or project that still has open items, and cancelling.
+- **What it sees:** task names, lanes, priorities and due dates go to OpenAI. The company master does not: "what should I work on" is answered by the existing Claude recommender (`/api/plan`), and only its picks are passed on.
+- **Cost:** billed to the OpenAI account behind `GPT_LIVE_KEY`: $0.05 per minute of open session, plus the backend model's tokens. The dock shows the running time, the mic can be muted, and a session ends by itself after 5 minutes of silence.
+- **Setup:** `GPT_LIVE_KEY` (an OpenAI API key). Optional: `GPT_LIVE_MODEL`, `GPT_LIVE_BACKEND_MODEL`, `GPT_LIVE_VOICE`. Without the key the button explains what is missing.
+
 ## Company: goals, roadmaps and priority
 
 The **Company** view holds the company master: the legal entities and brands, each project's goal, how we'll know we got there, a rough roadmap (steps and open problems), the team, open questions, and the priority order between projects. We work by position and pivot, so everything is editable, and a change of goal, measure, date, status, priority or roadmap is written to the **pivot log** on its own.
@@ -76,6 +86,7 @@ The **Company** view holds the company master: the legal entities and brands, ea
 - `proxy.ts` + `lib/auth.ts`: email/password login (from `ADMIN_EMAIL` / `ADMIN_PASSWORD`) protecting every page and API route except `/login` and the webhook.
 - `lib/company.ts`, `app/company-actions.ts`, `app/api/company`, `components/CompanyView.tsx`: the company master (goals, roadmaps, pivots) and its editor.
 - `scripts/company-sync.mjs`: copies the company master into each project's folder.
+- `lib/live.ts`, `lib/liveActions.ts`, `lib/useLive.ts`, `app/api/live`, `components/LiveVoice.tsx`: GPT Live (voice): the tools and instructions, the tool runner, the WebRTC session, the route that opens it, and the header button and dock.
 - `lib/mock.ts` and `app/api/dev/simulate`: fake board for local development with no Notion token.
 
 ## Local development

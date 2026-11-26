@@ -24,12 +24,14 @@ import { byCarried, isCarried, isDelegated, isIdle, localDay, lowestLevel, makeM
 import { useNow, useReminders } from "@/lib/hooks";
 import type { Task } from "@/lib/types";
 import { useBoard } from "@/lib/useBoard";
+import { useLive } from "@/lib/useLive";
 import { logout } from "@/app/actions";
 import { CompanyView } from "./CompanyView";
 import { DaysView } from "./DaysView";
 import { DayWatch } from "./DayWatch";
 import { DetailsDrawer } from "./DetailsDrawer";
 import { IdleBoard } from "./IdleBoard";
+import { LiveButton, LiveDock } from "./LiveVoice";
 import { NotificationRail, ReminderToasts } from "./Notifications";
 import { PlanView } from "./PlanView";
 import { PopupBar } from "./PopupBar";
@@ -70,7 +72,7 @@ export default function MissionControl() {
   const [signingOut, setSigningOut] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
 
-  // Keyboard: N = add, V = add by voice.
+  // Keyboard: N = add, V = add by voice. (L = GPT Live, handled by its own hook.)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
@@ -104,6 +106,13 @@ export default function MissionControl() {
       titleOf: (id) => byId.get(id)?.name ?? board.titles[id] ?? "…",
     };
   }, [board, tasks, today, apply]);
+
+  // GPT Live: talk to the board. It changes views the same way the tabs do.
+  const showView = useCallback((v: View) => {
+    setView(v);
+    setPlanning(false);
+  }, []);
+  const live = useLive(ctx, showView);
 
   const s = useMemo(() => sections(tasks, today), [tasks, today]);
   const lowestIds = useMemo(() => new Set(lowestLevel(tasks).map((t) => t.id)), [tasks]);
@@ -273,6 +282,7 @@ export default function MissionControl() {
           />
 
           <div className="flex gap-2">
+            <LiveButton live={live} />
             <button
               onClick={() => setAdding("voice")}
               aria-label="Add a task by voice (V)"
@@ -646,6 +656,9 @@ export default function MissionControl() {
 
       {/* ---- Overlays ---- */}
       <div className="fixed inset-x-4 bottom-4 z-40 mx-auto flex max-w-md flex-col gap-2" aria-live="assertive">
+        <div className="sm:hidden">
+          <LiveDock live={live} />
+        </div>
         <DayWatch paused={signingOut} saving={saving} fresh={!error && age !== null && age < 10} onEndDay={() => setSigningOut(true)} />
         <ReminderToasts {...reminders} />
         {saveError && (
@@ -656,6 +669,11 @@ export default function MissionControl() {
             </button>
           </div>
         )}
+      </div>
+
+      {/* GPT Live sits in the corner on wide screens, and with the toasts on a phone. */}
+      <div className="fixed bottom-4 right-4 z-40 hidden w-[23rem] sm:block">
+        <LiveDock live={live} />
       </div>
 
       {detailsTask && <DetailsDrawer task={detailsTask} onClose={() => setDetailsId(null)} />}
