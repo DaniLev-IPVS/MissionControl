@@ -5,6 +5,7 @@ import { ExternalLink, X } from "lucide-react";
 import { LEVEL_LABELS, PRIORITIES, STATUS_GROUPS } from "@/lib/config";
 import { delegate, laneOf, undelegate } from "@/lib/flow";
 import type { Task, TaskPatch } from "@/lib/types";
+import { FrameSection } from "./FrameFields";
 import { LANE_LABELS } from "./TaskCard";
 import { DeptChip, ExpectByField, IdleTimer, LevelBadge, Switch, cx, markDone, useLatest, useMC } from "./ui";
 
@@ -81,6 +82,8 @@ export function DetailsDrawer({ task, onClose }: { task: Task; onClose: () => vo
             ))}
           </nav>
         )}
+
+        <FrameSection key={task.id} task={task} />
 
         <dl className="grid grid-cols-[110px_1fr] items-center gap-x-3 gap-y-3 text-sm">
           <dt className="self-start pt-1.5 text-ink-3">Status</dt>

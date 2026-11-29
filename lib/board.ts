@@ -4,6 +4,7 @@ import { BOARD_TAG, TIME_ZONE, USE_MOCK } from "./config";
 import { DAY_LOOKBACK, workingDay } from "./days";
 import { getDelegations, type Delegation } from "./delegation";
 import { addDays } from "./flow";
+import { getFrames, type Frame } from "./frames";
 import { mockStore, mockTree } from "./mock";
 import { getWorkingUntil } from "./overtime";
 import {
@@ -93,6 +94,14 @@ async function getDelegated(): Promise<Record<string, Delegation>> {
   return getDelegations();
 }
 
+/** Objective and Win Condition per item, by task id. */
+async function getFramed(): Promise<Record<string, Frame>> {
+  "use cache: remote";
+  cacheTag(BOARD_TAG, "frames");
+  cacheLife({ revalidate: 30, expire: 600 });
+  return getFrames();
+}
+
 async function getTree(): Promise<TreeTask[]> {
   "use cache: remote";
   cacheTag(BOARD_TAG, "tree");
@@ -134,14 +143,17 @@ function startOfDay(day: string, timeZone = TIME_ZONE) {
 
 export async function getBoard(): Promise<Board> {
   const today = todayInZone();
-  const [open, departments, currentSprintId, days, delegated] = await Promise.all([
+  const [open, departments, currentSprintId, days, delegated, frames] = await Promise.all([
     getOpenTasks(),
     getDepartments(),
     getCurrentSprintId(),
     getDaysSoft(addDays(today, -DAY_LOOKBACK)),
     USE_MOCK ? ({} as Record<string, Delegation>) : getDelegated(),
+    USE_MOCK ? ({} as Record<string, Frame>) : getFramed(),
   ]);
-  const tasks = fileShared(open.value, departments).map((t) => (delegated[t.id] ? { ...t, ...delegated[t.id] } : t));
+  const tasks = fileShared(open.value, departments).map((t) =>
+    delegated[t.id] || frames[t.id] ? { ...t, ...delegated[t.id], ...frames[t.id] } : t,
+  );
   const warnings = [...open.warnings, ...days.warnings];
   // A day that wasn't ended keeps running past midnight: it stays the day on the board, with
   // everything finished since it began, until it is ended (by hand, or by the midnight check).

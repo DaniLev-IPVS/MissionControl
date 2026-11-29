@@ -5,6 +5,7 @@ import { Bot, Check, Crosshair, Info, OctagonAlert, Scissors, Sparkles, Waves } 
 import { autofill, backToNoise, blocked, delegate, idle, isPopupSignal, sections } from "@/lib/flow";
 import { askNotificationPermission } from "@/lib/hooks";
 import type { Task } from "@/lib/types";
+import { FrameSummary } from "./FrameFields";
 import { IdleMenu } from "./IdleMenu";
 import { SplitDialog } from "./SplitDialog";
 import { ParentLine, TaskMeta } from "./TaskCard";
@@ -117,6 +118,9 @@ export function MainCard({ task, onDropTask }: { task: Task | null; onDropTask: 
         <div className="mt-3 space-y-2">
           <ParentLine task={task} />
           <TaskMeta task={task} />
+        </div>
+        <div className="mt-4">
+          <FrameSummary task={task} />
         </div>
 
         <div className="mt-6 grid grid-cols-2 gap-2.5 sm:grid-cols-4">

@@ -30,6 +30,10 @@ export type Task = {
   delegatedAt?: string | null;
   /** When an answer is expected: a day (YYYY-MM-DD) or an exact time (ISO). Optional. */
   expectBy?: string | null;
+  /** Why this is worth doing: what we're trying to achieve, discover or solve (often a question). Optional. */
+  objective?: string | null;
+  /** The observable outcome that counts as winning: the finish line. Optional. */
+  winCondition?: string | null;
   createdAt: string;
   editedAt: string;
 };
@@ -96,6 +100,8 @@ export type TaskPatch = Partial<
     | "missedOn"
     | "delegatedAt"
     | "expectBy"
+    | "objective"
+    | "winCondition"
   >
 >;
 

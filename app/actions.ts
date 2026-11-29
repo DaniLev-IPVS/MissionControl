@@ -8,6 +8,7 @@ import { getCurrentSprintId, getHistory, todayInZone } from "@/lib/board";
 import { ALL_STATUSES, BOARD_TAG, FOCUS, LEVELS, PRIORITIES, USE_MOCK } from "@/lib/config";
 import { DAY_LOOKBACK, PUSH_MIN, workingDay } from "@/lib/days";
 import { saveDelegation } from "@/lib/delegation";
+import { saveFrame } from "@/lib/frames";
 import { mockCreate, mockCreateDay, mockUpdate, mockUpdateDay } from "@/lib/mock";
 import { setWorkingUntil } from "@/lib/overtime";
 import { createDay, createTaskInNotion, updateDay, updateTaskInNotion } from "@/lib/notion";
@@ -17,6 +18,7 @@ import type { Change, DayStats, NewTask, TaskPatch } from "@/lib/types";
 const ID = /^[\w-]{1,64}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const isISO = (s: unknown) => typeof s === "string" && !Number.isNaN(Date.parse(s)) && s.length <= 40;
+const MAX_FRAME = 1000;
 const oneOf = (list: readonly string[], v: unknown) => typeof v === "string" && list.includes(v);
 
 function cleanPatch(p: TaskPatch): TaskPatch {
@@ -75,6 +77,14 @@ function cleanPatch(p: TaskPatch): TaskPatch {
   if (p.expectBy !== undefined) {
     if (p.expectBy !== null && !DAY.test(p.expectBy) && !isISO(p.expectBy)) throw new Error("Bad expected date");
     c.expectBy = p.expectBy;
+  }
+  for (const k of ["objective", "winCondition"] as const) {
+    if (p[k] !== undefined) {
+      if (p[k] !== null && typeof p[k] !== "string") throw new Error(`Bad ${k}`);
+      const v = (p[k] ?? "").trim();
+      if (v.length > MAX_FRAME) throw new Error(`${k === "objective" ? "Objective" : "Win condition"} is too long`);
+      c[k] = v || null;
+    }
   }
   if (p.doneAs !== undefined) {
     if (p.doneAs !== null && !oneOf(["Signal", "Noise"], p.doneAs)) throw new Error("Bad done as");
@@ -150,14 +160,23 @@ async function writeChanges(changes: Change[], creates: NewTask[]) {
     try {
       if (USE_MOCK) mockUpdate(c.id, c.patch);
       else {
-        // Delegation lives in the database, everything else in Notion.
-        const { delegatedAt, expectBy, ...rest } = c.patch;
+        // Delegation, Objective and Win Condition live in the database, everything else in Notion.
+        const { delegatedAt, expectBy, objective, winCondition, ...rest } = c.patch;
         if (delegatedAt !== undefined || expectBy !== undefined) {
           try {
             await saveDelegation(c.id, { delegatedAt, expectBy });
           } catch (err) {
             console.error("saving a delegation failed", c.id, err);
             errors.push(`Couldn't save the delegated switch: ${err instanceof Error ? err.message : String(err)}`);
+            continue;
+          }
+        }
+        if (objective !== undefined || winCondition !== undefined) {
+          try {
+            await saveFrame(c.id, { objective, winCondition });
+          } catch (err) {
+            console.error("saving an objective failed", c.id, err);
+            errors.push(`Couldn't save the objective: ${err instanceof Error ? err.message : String(err)}`);
             continue;
           }
         }

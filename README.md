@@ -42,6 +42,15 @@ The AI (planner chat, "Recommend me today's tasks", haiku; all in `lib/ai.ts`) c
 
 With neither, everything still works without AI: recommendations rank by priority and due date, the planner matches keywords, and the haiku is a fixed one.
 
+## Objective and Win Condition
+
+Every project, mission and task can carry two extra fields, shown in **Details** under "Why & finish line" and on the Main card:
+
+- **Objective**: why it's worth doing, what we're trying to achieve, discover or solve (phrased as a question when there's a real open question).
+- **Win Condition**: the observable outcome that counts as winning.
+
+They sit beside Signal / Noise and change nothing about lanes, priority or the flow. **Draft with AI** (`/api/frame`, Sonnet) writes both from the item, the items above it and their Objectives (so the levels line up), what's under it, and its company project's goal; the draft shows in the fields and is saved only when you press **Keep**. Typed edits save when you leave the field. A task with no Objective of its own shows its nearest parent's on the Main card. Like delegation they live in Neon (`task_frames`, `lib/frames.ts`), so both boards get them with no new Notion columns. The company projects' own goal and "how we'll know" in the Company view stay where they are; these fields are for the Notion items under them.
+
 ## GPT Live: talk to the board
 
 The **Live** button in the header (or `L`) opens a voice session with OpenAI's GPT Live. You talk, it answers out loud, and it changes the board for you: "start my day", "what should I work on?", "make the proposal Main", "mark the bank call done", "something came up: reply to the accountant", "push captions back to the to-do list", "end my day".
@@ -87,6 +96,7 @@ The **Company** view holds the company master: the legal entities and brands, ea
 - `lib/company.ts`, `app/company-actions.ts`, `app/api/company`, `components/CompanyView.tsx`: the company master (goals, roadmaps, pivots) and its editor.
 - `scripts/company-sync.mjs`: copies the company master into each project's folder.
 - `lib/live.ts`, `lib/liveActions.ts`, `lib/useLive.ts`, `app/api/live`, `components/LiveVoice.tsx`: GPT Live (voice): the tools and instructions, the tool runner, the WebRTC session, the route that opens it, and the header button and dock.
+- `lib/frames.ts`, `app/api/frame`, `components/FrameFields.tsx`: Objective and Win Condition (storage, AI draft, the Details section and Main card read-out).
 - `lib/mock.ts` and `app/api/dev/simulate`: fake board for local development with no Notion token.
 
 ## Local development
