@@ -29,7 +29,9 @@ export const MY_USER_IDS = (process.env.NOTION_MY_USER_IDS ?? DEFAULT_ASSIGNEE_I
 export const BOARD_TAG = "board";
 
 // No token in development = run against an in-memory mock board.
-export const USE_MOCK = !process.env.NOTION_TOKEN && process.env.NODE_ENV !== "production";
+// With DATA_BACKEND=neon the board reads the database instead, token or not.
+export const USE_MOCK =
+  !process.env.NOTION_TOKEN && process.env.DATA_BACKEND !== "neon" && process.env.NODE_ENV !== "production";
 
 // ---- Status ---------------------------------------------------------------
 export const STATUS_GROUPS = {

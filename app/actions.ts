@@ -13,7 +13,9 @@ import { updateWorry } from "@/lib/worries";
 import type { WorryLink } from "@/lib/worry-types";
 import { mockCreate, mockCreateDay, mockUpdate, mockUpdateDay } from "@/lib/mock";
 import { setWorkingUntil } from "@/lib/overtime";
-import { createDay, createTaskInNotion, updateDay, updateTaskInNotion } from "@/lib/notion";
+import { NEON_BOARD } from "@/lib/db";
+import { reflowSoon } from "@/lib/scheduler";
+import { createDay, createTask, updateDay, updateTask } from "@/lib/store";
 import type { Change, DayStats, NewTask, TaskPatch } from "@/lib/types";
 
 // Server actions are reachable by POST, so validate everything.
@@ -184,7 +186,7 @@ async function writeChanges(changes: Change[], creates: NewTask[]) {
   const realId = new Map<string, string>();
   for (const draft of cleanCreates) {
     const t = draft.parentId?.startsWith("tmp-") ? { ...draft, parentId: realId.get(draft.parentId) ?? null } : draft;
-    const id = USE_MOCK ? mockCreate(t) : await createTaskInNotion(t, sprintId);
+    const id = USE_MOCK ? mockCreate(t) : await createTask(t, sprintId);
     realId.set(t.tempId, id);
     created.push({ tempId: t.tempId, id });
   }
@@ -218,7 +220,7 @@ async function writeChanges(changes: Change[], creates: NewTask[]) {
           }
         }
         if (Object.keys(rest).length) {
-          const warning = await updateTaskInNotion(c.id, rest);
+          const warning = await updateTask(c.id, rest);
           if (warning) warnings.add(warning);
         }
       }
@@ -227,6 +229,8 @@ async function writeChanges(changes: Change[], creates: NewTask[]) {
       errors.push(saveErrorMessage(err));
     }
   }
+  // Finished, moved or new work reshuffles the calendar (after the response, so saving stays fast).
+  if (NEON_BOARD && (created.length || cleanChanges.some((c) => Object.keys(c.patch).length))) reflowSoon();
   return { created, errors, warnings: [...warnings] };
 }
 
@@ -236,7 +240,7 @@ function saveErrorMessage(err: unknown) {
     return "Notion wouldn't let the site edit that task. Check the board is shared with your integration.";
   if (code === "rate_limited") return "Notion is busy (rate limit). Try again in a few seconds.";
   if (code === "validation_error") return `Notion rejected the change: ${err instanceof Error ? err.message : ""}`;
-  return `Couldn't save to Notion: ${err instanceof Error ? err.message : String(err)}`;
+  return `Couldn't save: ${err instanceof Error ? err.message : String(err)}`;
 }
 
 // ---- Sign in / sign out (the workday, not the website login) -----------------------------

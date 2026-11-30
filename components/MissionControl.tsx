@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import {
   CheckCheck,
   Layers,
-  LogOut,
   ListTodo,
   Flame,
   History,
@@ -27,8 +26,9 @@ import { useLive, type LiveScreen } from "@/lib/useLive";
 import { useSpotlightEffect } from "@/lib/liveScreen";
 import { useScreenCommands } from "@/lib/screenRunner";
 import type { ScreenView } from "@/lib/screen-types";
-import { logout } from "@/app/actions";
+import { CalendarView } from "./CalendarView";
 import { CompanyView } from "./CompanyView";
+import { DatabaseView } from "./db/DatabaseView";
 import { DaysView } from "./DaysView";
 import { DayWatch } from "./DayWatch";
 import { DetailsDrawer } from "./DetailsDrawer";
@@ -37,6 +37,7 @@ import { LiveButton, LiveDock } from "./LiveVoice";
 import { AddSheet, FilterSheet, MoreView, PhoneFilterRow, PhoneFocus, PhoneTopBar, TabBar, useIsPhone } from "./Mobile";
 import { NotificationList, NotificationRail, PHONE_TOAST_MS, ReminderToasts } from "./Notifications";
 import { PlanView } from "./PlanView";
+import { ProfileButton, ProfileSheet } from "./ProfileSheet";
 import { PopupBar } from "./PopupBar";
 import { SignOutDialog } from "./SignOutDialog";
 import { TimelineView } from "./TimelineView";
@@ -52,7 +53,8 @@ type TypeFilter = "all" | "signal" | "noise";
 type SortKey = "flow" | "priority" | "due" | "level";
 // "more" is the phone's More tab (Days, Tokens, Company, Worries, the day and log out).
 // "knowhow": today's tasks split by the yellow check, what you know how to do and what you don't.
-type View = "focus" | "plan" | "timeline" | "knowhow" | "days" | "tokens" | "company" | "worries" | "more";
+type View = "focus" | "plan" | "calendar" | "database" | "timeline" | "knowhow" | "days" | "tokens" | "company" | "worries" | "more";
+const VIEWS: View[] = ["focus", "plan", "calendar", "database", "timeline", "knowhow", "days", "tokens", "company", "worries", "more"];
 
 const PRIORITY_RANK: Record<string, number> = { P0: 0, P1: 1, P2: 2 };
 const LEVEL_RANK: Record<string, number> = { project: 0, mission: 1, task: 2 };
@@ -77,12 +79,31 @@ export default function MissionControl() {
   const [planning, setPlanning] = useState(false); // signing in: Plan view in "start my day" mode
   const [signingOut, setSigningOut] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   // Phone layout: the + sheet and the filter sheet, and the search field under the top bar.
   const phone = useIsPhone();
   const [sheet, setSheet] = useState<null | "add" | "filters">(null);
   const [searchOpen, setSearchOpen] = useState(false);
   // The More tab only exists on a phone: a wider window shows Focus instead.
   const view: View = !phone && chosenView === "more" ? "focus" : chosenView;
+
+  // A link can open a view directly (?view=calendar, e.g. back from connecting Google).
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    if (q.has("profile")) {
+      // Back from connecting Google from the Profile sheet: open it again.
+      // The address is cleaned up when the sheet closes, so a reload on the way still reopens it.
+      const t = setTimeout(() => setProfileOpen(true), 0);
+      return () => clearTimeout(t);
+    }
+    const v = q.get("view") as View | null;
+    if (!v || !VIEWS.includes(v)) return;
+    const t = setTimeout(() => {
+      setView(v);
+      window.history.replaceState(null, "", window.location.pathname);
+    }, 0);
+    return () => clearTimeout(t);
+  }, []);
 
   // Keyboard: N = add, V = add by voice. (L = GPT Live, handled by its own hook.)
   useEffect(() => {
@@ -400,15 +421,7 @@ export default function MissionControl() {
             >
               <Plus className="size-4" /> Add task
             </button>
-            <form action={logout}>
-              <button
-                aria-label="Log out of Mission Control"
-                title="Log out"
-                className="grid size-11 place-items-center rounded-full text-ink-3 glass-chip hover:text-ink"
-              >
-                <LogOut className="size-4" />
-              </button>
-            </form>
+            <ProfileButton onOpen={() => setProfileOpen(true)} />
           </div>
         </header>
         )}
@@ -444,6 +457,8 @@ export default function MissionControl() {
             options={[
               { value: "focus", label: "Focus" },
               { value: "plan", label: "Plan" },
+              { value: "calendar", label: "Calendar" },
+              { value: "database", label: "Database" },
               { value: "timeline", label: "Timeline" },
               { value: "knowhow", label: "Know-how" },
               { value: "days", label: "Days" },
@@ -584,6 +599,8 @@ export default function MissionControl() {
           />
         )}
         {view === "timeline" && <TimelineView inDept={inDept} hideDone={hideDone} level={level} query={query} />}
+        {view === "calendar" && <CalendarView />}
+        {view === "database" && <DatabaseView />}
         {view === "days" && <DaysView />}
         {view === "tokens" && <TokensView />}
         {view === "company" && <CompanyView />}
@@ -600,6 +617,7 @@ export default function MissionControl() {
             onView={phoneView}
             sync={{ label: syncLabel, dot: syncDot, detail: error ?? undefined }}
             live={live}
+            onProfile={() => setProfileOpen(true)}
           />
         )}
 
@@ -835,6 +853,14 @@ export default function MissionControl() {
       )}
 
       {phone && <TabBar view={view} onView={phoneView} onAdd={() => setSheet("add")} />}
+      {profileOpen && (
+        <ProfileSheet
+          onClose={() => {
+            setProfileOpen(false);
+            if (window.location.search.includes("profile")) window.history.replaceState(null, "", window.location.pathname);
+          }}
+        />
+      )}
       {phone && sheet === "add" && (
         <AddSheet
           live={live}

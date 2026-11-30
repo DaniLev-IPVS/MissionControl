@@ -15,7 +15,7 @@ import {
   fetchDoneSince,
   fetchOpenTasks,
   fetchTitle,
-} from "./notion";
+} from "./store";
 import type { Soft } from "./notion";
 import type { Board, Day, Department, Task, TreeTask } from "./types";
 

@@ -10,6 +10,7 @@ import {
   Bell,
   Bot,
   Building2,
+  CalendarClock,
   CalendarDays,
   CalendarRange,
   Check,
@@ -37,9 +38,11 @@ import {
   Search,
   SlidersHorizontal,
   Sparkles,
+  Table2,
   Sunrise,
   Sunset,
   Undo2,
+  UserRound,
   Users,
   Waves,
   X,
@@ -100,8 +103,8 @@ export function useIsPhone() {
   );
 }
 
-export type PhoneView = "focus" | "plan" | "timeline" | "more" | "knowhow" | "days" | "tokens" | "company" | "worries";
-const MORE_VIEWS: PhoneView[] = ["more", "knowhow", "days", "tokens", "company", "worries"];
+export type PhoneView = "focus" | "plan" | "timeline" | "more" | "knowhow" | "days" | "tokens" | "company" | "worries" | "calendar" | "database";
+const MORE_VIEWS: PhoneView[] = ["more", "knowhow", "days", "tokens", "company", "worries", "calendar", "database"];
 const VIEW_TITLES: Record<PhoneView, string> = {
   focus: "Focus",
   plan: "Plan",
@@ -112,6 +115,8 @@ const VIEW_TITLES: Record<PhoneView, string> = {
   tokens: "Tokens",
   company: "Company",
   worries: "Worries",
+  calendar: "Calendar",
+  database: "Database",
 };
 
 // ---- Sheet ---------------------------------------------------------------------------------
@@ -1335,7 +1340,9 @@ export function MoreView({
   onView,
   sync,
   live,
+  onProfile,
 }: {
+  onProfile: () => void;
   dayOn: boolean;
   onStartDay: () => void;
   onEndDay: () => void;
@@ -1380,6 +1387,20 @@ export function MoreView({
       </section>
 
       <button
+        onClick={onProfile}
+        className="flex min-h-[60px] w-full items-center gap-3 rounded-[20px] px-3.5 py-2.5 text-left glass active:scale-[0.99]"
+      >
+        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-gradient-to-br from-primary to-level-project text-white">
+          <UserRound className="size-[17px]" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <b className="block text-sm font-bold">Profile & integrations</b>
+          <small className="block truncate text-[11.5px] text-ink-3">Claude, GPT Live, Google Calendar, Notion</small>
+        </span>
+        <ChevronRight className="size-4 shrink-0 text-ink-3" aria-hidden />
+      </button>
+
+      <button
         onClick={() => onView("knowhow")}
         className="flex min-h-[60px] w-full items-center gap-3 rounded-[20px] px-3.5 py-2.5 text-left glass active:scale-[0.99]"
       >
@@ -1394,6 +1415,8 @@ export function MoreView({
       </button>
 
       <div className="grid grid-cols-2 gap-2.5">
+        {tile("calendar", "Calendar", "Your week, planned", <CalendarClock className="size-[17px]" />, "bg-warning/16 text-warning")}
+        {tile("database", "Database", "Tasks, departments, sprints", <Table2 className="size-[17px]" />, "bg-level-mission/18 text-level-mission")}
         {tile("days", "Days", "The day log", <CalendarDays className="size-[17px]" />, "bg-primary-hi/18 text-primary-hi")}
         {tile("tokens", "Tokens", "One per finished task", <Coins className="size-[17px]" />, "bg-success/16 text-success")}
         {tile("company", "Company", "Goals, roadmaps, priority", <Building2 className="size-[17px]" />, "bg-level-project/18 text-level-project")}

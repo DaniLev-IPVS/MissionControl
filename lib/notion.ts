@@ -107,7 +107,7 @@ export async function levelsUseOldNames(dataSourceId = TASKS_DATA_SOURCE_ID): Pr
   return old;
 }
 
-function toTask(p: PageObjectResponse, oldNames: boolean, board: BoardKey = "personal"): Task {
+export function toTask(p: PageObjectResponse, oldNames: boolean, board: BoardKey = "personal"): Task {
   const pr = p.properties;
   return {
     id: p.id,
@@ -218,6 +218,50 @@ export async function fetchOpenTasks(): Promise<Soft<Task[]>> {
   return { value: [...pages.map((p) => toTask(p, oldNames)), ...shared.tasks], warnings: shared.warnings };
 }
 
+// ---- Shared board only (the board stays on Notion when the personal board runs on Neon) ----
+const SHARED_OPEN = () => ({
+  and: [
+    mine(),
+    { property: "Status", status: { does_not_equal: "Completed" } },
+    { property: "Status", status: { does_not_equal: "Cancelled" } },
+  ],
+});
+
+/** My open Influity tasks. */
+export async function fetchSharedOpen(): Promise<Soft<Task[]>> {
+  const shared = await sharedTasks(SHARED_OPEN());
+  return { value: shared.tasks, warnings: shared.warnings };
+}
+
+/** My Influity tasks finished since a moment. */
+export async function fetchSharedDoneSince(sinceISO: string): Promise<DoneItem[]> {
+  const edited = { timestamp: "last_edited_time", last_edited_time: { on_or_after: sinceISO } };
+  const shared = await sharedTasks({ and: [mine(), { property: "Status", status: { equals: "Completed" } }, edited] });
+  return shared.tasks
+    .filter((t) => !t.doneAt || (t.doneAt.length <= 10 ? t.doneAt >= sinceISO.slice(0, 10) : Date.parse(t.doneAt) >= Date.parse(sinceISO)))
+    .map(toDoneItem);
+}
+
+/** Every Influity task of mine, finished ones included, for the tree. */
+export async function fetchSharedAll(): Promise<TreeTask[]> {
+  const shared = await sharedTasks(mine(), true);
+  return shared.tasks.map(toTreeTask);
+}
+
+/** Read every page of a Notion data source (for the one-time import). */
+export async function fetchAllPages(dataSourceId: string) {
+  return queryAll(dataSourceId);
+}
+
+function toTreeTask(t: Task): TreeTask {
+  const finished = t.status === "Done" || t.status === "Cancelled";
+  return {
+    id: t.id, board: t.board, name: t.name, status: t.status, level: t.level, parentId: t.parentId,
+    departmentIds: t.departmentIds, due: t.due, createdAt: t.createdAt, url: t.url,
+    doneAt: t.doneAt ?? (finished ? t.editedAt : null),
+  };
+}
+
 const toDoneItem = (t: Task): DoneItem => ({ id: t.id, name: t.name, doneAs: t.doneAs, focus: t.focus, noise: t.noise });
 
 export async function fetchDoneSince(sinceISO: string): Promise<DoneItem[]> {
@@ -240,18 +284,11 @@ export async function fetchAllTasks(): Promise<TreeTask[]> {
     levelsUseOldNames(),
     sharedTasks(mine(), true),
   ]);
-  return [...pages.map((p) => toTask(p, oldNames)), ...shared.tasks].map((t) => {
-    const finished = t.status === "Done" || t.status === "Cancelled";
-    return {
-      id: t.id, board: t.board, name: t.name, status: t.status, level: t.level, parentId: t.parentId,
-      departmentIds: t.departmentIds, due: t.due, createdAt: t.createdAt, url: t.url,
-      doneAt: t.doneAt ?? (finished ? t.editedAt : null),
-    };
-  });
+  return [...pages.map((p) => toTask(p, oldNames)), ...shared.tasks].map(toTreeTask);
 }
 
 // ---- Day log (Mission Control Days) ---------------------------------------------
-function toDay(p: PageObjectResponse): Day {
+export function toDay(p: PageObjectResponse): Day {
   const pr = p.properties;
   return {
     id: p.id,
