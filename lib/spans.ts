@@ -8,9 +8,10 @@ import type { Task } from "./types";
 // long as its open tasks add up to (at least one day, never hours); a project runs from its
 // first mission to its last. Unknown lengths count as an hour.
 //
-// Where a mission starts: the first day one of its tasks is planned on the calendar, or today
-// if one of its tasks is in today's plan. With neither, a mission with a due date ends on it.
-// Missions with none of these aren't on the calendar yet.
+// Only work with a start date is on the calendar: a mission starts on its own Start date, or the
+// earliest Start of a task under it; it runs for as many working days as its open tasks add up
+// to (and at least until its last planned slot). A project starts on its own Start, or its
+// first mission's, and ends with its last mission (or after its own work, with no missions).
 
 export type Span = {
   id: string;
@@ -25,7 +26,7 @@ export type Span = {
 
 type Sql = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<Record<string, unknown>[]>;
 
-export async function computeSpans(sql: Sql, tasks: Task[], settings: SchedulerSettings, from: string, to: string, today: string): Promise<Span[]> {
+export async function computeSpans(sql: Sql, tasks: Task[], settings: SchedulerSettings, from: string, to: string): Promise<Span[]> {
   const tz = settings.timeZone;
   const dayMin = (day: string) => {
     const h = settings.hours[weekdayOf(day)];
@@ -43,14 +44,6 @@ export async function computeSpans(sql: Sql, tasks: Task[], settings: SchedulerS
   const addWork = (day: string, n: number) => {
     let d = nextWorkday(day);
     for (let left = n - 1; left > 0; left--) d = nextWorkday(shiftDay(d, 1));
-    return d;
-  };
-  const backWork = (day: string, n: number) => {
-    let d = day;
-    for (let left = n - 1; left > 0; ) {
-      d = shiftDay(d, -1);
-      if (dayMin(d)) left--;
-    }
     return d;
   };
 
@@ -74,36 +67,23 @@ export async function computeSpans(sql: Sql, tasks: Task[], settings: SchedulerS
     const ls = leaves(m.id);
     const minutes = ls.length ? ls.reduce((a, l) => a + lengthOf(l.estMin), 0) : lengthOf(m.estMin);
     const days = Math.max(1, Math.ceil(minutes / avgDay));
-    const slotDays = ls.map((l) => planned.get(l.id)).filter((x): x is { first: string; last: string } => !!x);
-    let start = slotDays.length ? slotDays.map((x) => x.first).sort()[0] : null;
-    let end = slotDays.length ? slotDays.map((x) => x.last).sort().at(-1)! : null;
-    if ([m, ...ls].some((t) => t.focus)) start = start && start < today ? start : today;
-    if (start) end = [end ?? start, addWork(start < today ? today : start, days)].sort().at(-1)!;
-    else if (m.due) {
-      end = m.due.slice(0, 10);
-      start = backWork(end, days);
-      if (start < today) start = end < today ? end : today;
-    } else continue;
-    spans.push({ id: m.id, name: m.name, level: "mission", start, end: end!, minutes, parentId: m.parentId, departmentIds: m.departmentIds });
+    const start = m.start ?? ls.map((l) => l.start).filter((x): x is string => !!x).sort()[0];
+    if (!start) continue;
+    const lastSlot = ls.map((l) => planned.get(l.id)?.last).filter((x): x is string => !!x && x >= start).sort().at(-1);
+    const end = [addWork(start, days), lastSlot ?? start].sort().at(-1)!;
+    spans.push({ id: m.id, name: m.name, level: "mission", start, end, minutes, parentId: m.parentId, departmentIds: m.departmentIds });
   }
 
   // Projects: from their first mission to their last.
   const byProject = new Map<string, Span[]>();
   for (const s of spans) if (s.parentId) (byProject.get(s.parentId) ?? byProject.set(s.parentId, []).get(s.parentId)!).push(s);
-  const byId = new Map(open.map((t) => [t.id, t]));
-  for (const [pid, ms] of byProject) {
-    const p = byId.get(pid);
-    if (!p || p.level !== "project") continue;
-    spans.push({
-      id: p.id,
-      name: p.name,
-      level: "project",
-      start: ms.map((s) => s.start).sort()[0],
-      end: ms.map((s) => s.end).sort().at(-1)!,
-      minutes: leaves(p.id).reduce((a, l) => a + lengthOf(l.estMin), 0),
-      parentId: null,
-      departmentIds: p.departmentIds,
-    });
+  for (const p of open.filter((t) => t.level === "project")) {
+    const ms = byProject.get(p.id) ?? [];
+    const minutes = leaves(p.id).reduce((a, l) => a + lengthOf(l.estMin), 0) || lengthOf(p.estMin);
+    const start = [p.start, ...ms.map((s) => s.start)].filter((x): x is string => !!x).sort()[0];
+    if (!start) continue;
+    const end = ms.length ? ms.map((s) => s.end).sort().at(-1)! : addWork(start, Math.max(1, Math.ceil(minutes / avgDay)));
+    spans.push({ id: p.id, name: p.name, level: "project", start, end: end < start ? start : end, minutes, parentId: null, departmentIds: p.departmentIds });
   }
   return spans.filter((s) => s.end >= from && s.start <= to);
 }

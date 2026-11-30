@@ -169,6 +169,7 @@ const TASK_COLUMNS: Column<DbTask>[] = [
     key: "parent", label: "Parent", type: "select", keys: (t) => (t.parentId ? [t.parentId] : []),
     options: (c) => c.data.tasks.filter((t) => t.level !== "task").map((t) => ({ value: t.id, label: t.name, hint: t.level ? LEVEL_LABELS[t.level] : "" })),
   },
+  { key: "start", label: "Start", type: "date", date: (t) => t.start },
   { key: "due", label: "Due", type: "date", date: (t) => t.due?.slice(0, 10) ?? null },
   { key: "estMin", label: "Length", type: "number", num: (t) => t.estMin, fmt: fmtMin },
   { key: "createdAt", label: "Created", type: "date", date: (t) => t.createdAt.slice(0, 10) },

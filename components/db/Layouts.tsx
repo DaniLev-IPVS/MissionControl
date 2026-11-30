@@ -6,7 +6,8 @@ import { createDbDepartment, createDbSprint, updateDbDepartment, updateDbSprint 
 import { deleteBlock } from "@/app/schedule-actions";
 import { isDoneStatus } from "@/lib/config";
 import { useNow } from "@/lib/hooks";
-import { DEPARTMENT_COLORS, SPRINT_STATUSES, isClosedSprint, type DbKind, type DbSprint, type DbTask } from "@/lib/db-types";
+import { DEPARTMENT_COLORS, SPRINT_STATUSES, isClosedSprint, type DbBlock, type DbKind, type DbSprint, type DbTask } from "@/lib/db-types";
+import { BlockPlanCard } from "../BlockPlan";
 import { cx, DueBadge, LevelBadge, PriorityPill, useMC } from "../ui";
 import { DateCell, EditableText, Pill, PickerCell, Popover } from "./cells";
 import { useDb } from "./DatabaseView";
@@ -675,6 +676,14 @@ function BlockDays({ rows }: { rows: BlockRow[] }) {
 // ---- Blocks: Now --------------------------------------------------------------------------------
 
 /** The block you're in (or the next one), with what's planned inside it. */
+const KIND_PILL: Record<DbBlock["kind"], { label: string; color: string }> = {
+  area: { label: "Area", color: "blue" },
+  priority: { label: "High priority", color: "red" },
+  unknown: { label: "Discovery", color: "orange" },
+  known: { label: "Know-how", color: "yellow" },
+  free: { label: "Free: anything goes", color: "gray" },
+};
+
 export function BlockNow({ onOpenCalendar }: { onOpenCalendar: () => void }) {
   const { ctx } = useDb();
   const mc = useMC();
@@ -696,10 +705,11 @@ export function BlockNow({ onOpenCalendar }: { onOpenCalendar: () => void }) {
           <span className="text-xs text-ink-3">{fmtRange(b.start, b.end)}</span>
           {b.state === "now" && <span className="inline-flex items-center gap-1 text-xs text-primary-hi"><Clock className="size-3" />{fmtMin(left)} left</span>}
         </div>
-        {(dept.length > 0 || b.knowHowOnly) && (
+        {(dept.length > 0 || b.kind !== "area" || b.taskIds.length > 0) && (
           <div className="mt-2 flex flex-wrap gap-1">
+            {b.kind !== "area" && <Pill label={KIND_PILL[b.kind].label} color={KIND_PILL[b.kind].color} />}
+            {b.taskIds.map((id) => <Pill key={id} label={name(id)} color="purple" />)}
             {dept.map((d) => <Pill key={d!.id} label={d!.name} color={d!.color} />)}
-            {b.knowHowOnly && <Pill label="Know-how only" color="yellow" />}
           </div>
         )}
         <ul className="mt-3 space-y-1">
@@ -720,6 +730,7 @@ export function BlockNow({ onOpenCalendar }: { onOpenCalendar: () => void }) {
 
   return (
     <div className="space-y-4">
+      <BlockPlanCard />
       {now ? card(now, true) : (
         <div className="rounded-2xl p-5 glass">
           <p className="text-sm font-semibold">You&apos;re not in a block right now.</p>

@@ -33,7 +33,7 @@ export type Ref = string;
 export type Lookup = { tasks: DbTask[]; depts: DbDepartment[]; sprints: DbSprint[] };
 
 const BOARD_KEYS = ["name", "status", "priority", "due", "focus", "focusOrder", "noise", "doneAt", "doneAs", "missedOn", "objective", "winCondition", "knowHow"] as const;
-const DB_KEYS = ["level", "estMin", "position"] as const;
+const DB_KEYS = ["level", "estMin", "position", "start"] as const;
 
 export function find<T extends { id: string; name: string }>(list: T[], ref: Ref, what: string): T {
   if (typeof ref !== "string" || !ref.trim()) throw new Error(`Name the ${what}.`);
@@ -65,6 +65,7 @@ export function compact(t: DbTask, l: Lookup) {
     level: t.level,
     priority: t.priority,
     due: t.due,
+    start: t.start,
     estMin: t.estMin,
     parent: parent ? parent.name : null,
     parentId: t.parentId,

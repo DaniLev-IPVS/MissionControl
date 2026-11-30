@@ -1,3 +1,4 @@
+import { todaysBlocksForPrompt } from "@/lib/blockPlan";
 import { connection } from "next/server";
 import { z } from "zod";
 import { getBoard } from "@/lib/board";
@@ -94,6 +95,8 @@ export async function POST(request: Request) {
       parent ? `in ${parent.level ? LEVEL_LABELS[parent.level] : ""} ${aliasOf.get(parent.id)} "${parent.name}"` : "",
       t.priority ?? "",
       t.due ? `due ${t.due}` : "",
+      t.estMin ? `${t.estMin}m` : "length unknown (1h)",
+      t.knowHow ? "know-how" : "",
       t.status ?? "",
       t.noise ? "pop-up" : "",
     ]
@@ -258,7 +261,7 @@ async function recommend() {
     return Response.json({ reply: note, picks });
   };
   if (!aiMode()) return fallback("AI isn't set up here, so these are ranked by priority, due date and what's in progress.");
-  const [history, company] = await Promise.all([historyForPrompt(new Set(tasks.map((t) => t.id))), companyForPrompt()]);
+  const [history, company, blocks] = await Promise.all([historyForPrompt(new Set(tasks.map((t) => t.id))), companyForPrompt(), todaysBlocksForPrompt()]);
 
   try {
     const output = await generateJSON({
@@ -272,7 +275,7 @@ Carry-over leads: items marked LEFT IDLE come first, in front of everything else
 Don't pick items that are delegated and waiting on an answer: someone else is doing them. When the answer is due, pick it as a follow-up.
 
 Open items (alias | level | name | department | parent | priority | due | status | notes):
-${tasks.map(line).join("\n")}${company}${historyBlock(history)}`,
+${tasks.map(line).join("\n")}${company}${blocks}${historyBlock(history)}`,
       messages: [{ role: "user", content: "Recommend today's tasks." }],
     });
     const seen = new Set<string>();

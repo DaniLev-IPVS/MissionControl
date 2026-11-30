@@ -63,6 +63,7 @@ function fields(a, isPatch) {
     const orNull = (v) => (v === "none" || v === "" ? null : v);
     if (flag === "--status") out.status = one();
     else if (flag === "--due") out.due = orNull(one());
+    else if (flag === "--start") out.start = orNull(one());
     else if (flag === "--priority") out.priority = orNull(one());
     else if (flag === "--level") out.level = one();
     else if (flag === "--parent") out.parent = orNull(one());

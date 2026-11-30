@@ -11,7 +11,7 @@ import { useDb } from "./DatabaseView";
 import { buildTree, fmtLength, groupDefaults, isBucket, isEmptyGroup, treeHue, type TreeItem, type TreeRow } from "./query";
 import { statusOptions, type Group } from "./schema";
 
-type DbField = "name" | "status" | "department" | "sprint" | "priority" | "level" | "due" | "estMin" | "parent" | "createdAt" | "doneAt";
+type DbField = "name" | "status" | "department" | "sprint" | "priority" | "level" | "start" | "due" | "estMin" | "parent" | "createdAt" | "doneAt";
 
 const COLUMNS: { field: DbField; width: string }[] = [
   { field: "status", width: "w-36" },
@@ -19,6 +19,7 @@ const COLUMNS: { field: DbField; width: string }[] = [
   { field: "sprint", width: "w-32" },
   { field: "priority", width: "w-20" },
   { field: "level", width: "w-28" },
+  { field: "start", width: "w-36" },
   { field: "due", width: "w-36" },
   { field: "estMin", width: "w-20" },
   { field: "parent", width: "w-48" },
@@ -28,11 +29,11 @@ const COLUMNS: { field: DbField; width: string }[] = [
 
 const HEAD: Record<DbField, string> = {
   name: "Name", status: "Status", department: "Department", sprint: "Sprint", priority: "Priority", level: "Level",
-  due: "Due", estMin: "Length", parent: "Parent", createdAt: "Created", doneAt: "Done at",
+  start: "Start", due: "Due", estMin: "Length", parent: "Parent", createdAt: "Created", doneAt: "Done at",
 };
 
 const OPEN_KEY = "mc.db.tasks.open";
-const DEFAULT_ORDER: DbField[] = ["status", "department", "sprint", "priority", "level", "due", "estMin", "parent", "createdAt", "doneAt"];
+const DEFAULT_ORDER: DbField[] = ["status", "department", "sprint", "priority", "level", "start", "due", "estMin", "parent", "createdAt", "doneAt"];
 
 /**
  * The tasks table. `groups` come from the view's Group by (one group when it isn't grouped).
@@ -475,6 +476,8 @@ function Row({
           <PickerCell label="Level" display={task.level ? <LevelBadge level={task.level} /> : <span className="text-ink-3/60">–</span>}
             selected={task.level ? [task.level] : []} options={LEVELS.map((l) => ({ value: l, label: LEVEL_LABELS[l] }))} onChange={(v) => save({ level: (v[0] as DbTask["level"]) ?? null })} />
         );
+      case "start":
+        return <DateCell label="Start date" value={task.start} onChange={(v) => save({ start: v })} />;
       case "due":
         return <DateCell label="Due date" value={task.due} overdue={!done && !!task.due && task.due.slice(0, 10) < today} onChange={(v) => save({ due: v })} />;
       case "estMin":

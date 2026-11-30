@@ -31,6 +31,7 @@ function toTask(r: Row): Task {
     priority: strOrNull(r.priority),
     level: asLevel(r.level),
     due: strOrNull(r.due),
+    start: strOrNull(r.start_date),
     estMin: numOrNull(r.est_min),
     departmentIds: arr(r.department_ids),
     parentId: strOrNull(r.parent_id),
@@ -59,6 +60,7 @@ export function toDbTask(r: Row): DbTask {
     priority: t.priority,
     level: t.level,
     due: t.due,
+    start: t.start ?? null,
     estMin: t.estMin,
     estByAi: r.est_by_ai === true,
     parentId: t.parentId,
@@ -213,7 +215,7 @@ const COLUMN: Record<string, string> = {
   idleLog: "idle_log", doneAt: "done_at", doneAs: "done_as", missedOn: "missed_on",
   // Database view fields
   level: "level", estMin: "est_min", estByAi: "est_by_ai", parentId: "parent_id", sprintId: "sprint_id",
-  position: "position",
+  position: "position", start: "start_date",
 };
 
 type AnyPatch = Omit<TaskPatch, "status"> & Omit<DbTaskPatch, "status"> & { status?: string | null };

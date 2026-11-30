@@ -35,11 +35,12 @@ import {
 } from "@/app/schedule-actions";
 import type { EstimateSuggestion } from "@/lib/estimate";
 import { useNow } from "@/lib/hooks";
-import { dayInZone, shiftDay, weekdayOf, WEEKDAYS, zonedInstant, type DayHours, type SchedulerSettings } from "@/lib/schedule";
+import { BLOCK_KIND_LABELS, BLOCK_KINDS, dayInZone, shiftDay, weekdayOf, WEEKDAYS, zonedInstant, type DayHours, type SchedulerSettings } from "@/lib/schedule";
 import type { ScheduleSummary, WeekBlock, WeekData, WeekSlot, WeekTask } from "@/lib/scheduler";
 import type { Span } from "@/lib/spans";
 import { done } from "@/lib/flow";
 import { useLiveScreen } from "@/lib/liveScreen";
+import { BlockPlanButton } from "./BlockPlan";
 import { cx, deptHue, Modal, Switch, useMC } from "./ui";
 
 // The Calendar view: the week the scheduler planned. Busy time from Google (grey), focus blocks
@@ -311,6 +312,10 @@ export function CalendarView({ docked = false }: { docked?: boolean } = {}) {
           >
             <CalendarPlus className="size-3.5" /> Add block
           </button>
+          <BlockPlanButton
+            onSaved={() => void load()}
+            className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-ink-2 glass-chip hover:text-ink disabled:opacity-50"
+          />
           <button
             onClick={() => setDialog({ kind: "estimate" })}
             disabled={!data.noLength.length}
@@ -692,7 +697,7 @@ function DayColumn({
       {/* blocks: tinted bands under everything */}
       {blocks.map(({ b, at }) => {
         const hue = b.departmentIds[0] ? deptHue(b.departmentIds[0]) : null;
-        const color = hue === null ? (b.knowHowOnly ? "247 195 60" : "91 135 255") : null;
+        const color = hue === null ? ({ known: "247 195 60", priority: "255 99 99", unknown: "255 150 70", free: "160 160 175", area: "91 135 255" }[b.kind] ?? "91 135 255") : null;
         const bg = hue !== null ? `hsl(${hue} 85% 60% / 0.12)` : `rgb(${color} / 0.12)`;
         const edge = hue !== null ? `hsl(${hue} 85% 65% / 0.55)` : `rgb(${color} / 0.55)`;
         const r = b.report;
@@ -1094,6 +1099,8 @@ function BlockDialog({
   onSave: (b: BlockInput) => void;
   onDelete?: () => void;
 }) {
+  const { tasks } = useMC();
+  const projects = tasks.filter((t) => t.level === "project" && t.board !== "influity");
   const [form, setForm] = useState<BlockInput>(() =>
     block
       ? {
@@ -1104,13 +1111,16 @@ function BlockDialog({
           departmentIds: block.departmentIds,
           taskIds: block.taskIds,
           knowHowOnly: block.knowHowOnly,
+          kind: block.kind,
         }
-      : { day, start: "09:00", end: "11:00", label: "", departmentIds: [], taskIds: [], knowHowOnly: false },
+      : { day, start: "09:00", end: "11:00", label: "", departmentIds: [], taskIds: [], knowHowOnly: false, kind: "area" },
   );
   const set = (p: Partial<BlockInput>) => setForm((f) => ({ ...f, ...p }));
   const toggleDept = (id: string) =>
     set({ departmentIds: form.departmentIds.includes(id) ? form.departmentIds.filter((d) => d !== id) : [...form.departmentIds, id] });
-  const any = !form.departmentIds.length && !form.knowHowOnly && !form.taskIds?.length;
+  const kind = form.kind ?? (form.knowHowOnly ? "known" : "area");
+  const any = kind === "free" || (kind === "area" && !form.departmentIds.length && !form.taskIds?.length);
+  const toggleProject = (id: string) => set({ taskIds: form.taskIds?.includes(id) ? form.taskIds.filter((x) => x !== id) : [...(form.taskIds ?? []), id] });
   return (
     <Modal title={block ? "Edit block" : "Add a block"} onClose={onClose}>
       <form
@@ -1139,7 +1149,40 @@ function BlockDialog({
           </div>
         </div>
         <div>
-          <p className={label}>For which departments</p>
+          <p className={label}>What it&apos;s for</p>
+          <div className="flex flex-wrap gap-1.5">
+            {BLOCK_KINDS.map((k) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={kind === k}
+                onClick={() => set({ kind: k, knowHowOnly: k === "known", ...(k === "area" ? {} : { taskIds: [] }) })}
+                className={cx("rounded-full px-2.5 py-1 text-xs font-semibold", kind === k ? "bg-primary text-white" : "text-ink-3 glass-chip hover:text-ink")}
+              >
+                {BLOCK_KIND_LABELS[k]}
+              </button>
+            ))}
+          </div>
+        </div>
+        {kind === "area" && projects.length > 0 && (
+          <div>
+            <p className={label}>Projects</p>
+            <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
+              {projects.map((p) => {
+                const on = !!form.taskIds?.includes(p.id);
+                return (
+                  <button key={p.id} type="button" aria-pressed={on} onClick={() => toggleProject(p.id)}
+                    className={cx("rounded-full px-2.5 py-1 text-xs font-medium", on ? "bg-level-project/25 text-ink ring-1 ring-level-project/60" : "text-ink-3 glass-chip hover:text-ink")}>
+                    {p.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+        {kind !== "free" && kind !== "priority" && (
+        <div>
+          <p className={label}>{kind === "area" ? "Departments" : "Only in these departments (optional)"}</p>
           <div className="flex flex-wrap gap-1.5">
             {departments.map((d) => {
               const on = form.departmentIds.includes(d.id);
@@ -1158,13 +1201,7 @@ function BlockDialog({
             })}
           </div>
         </div>
-        <label className="flex items-center justify-between gap-3 rounded-2xl px-3 py-2.5 glass-chip">
-          <span>
-            <span className="block text-sm font-semibold text-ink">Know-how only</span>
-            <span className="block text-xs text-ink-3">Only tasks you already know how to do: batch them back to back.</span>
-          </span>
-          <Switch checked={form.knowHowOnly} onChange={(on) => set({ knowHowOnly: on })} label="Know-how only" />
-        </label>
+        )}
         <p className="text-xs text-ink-3">
           {any
             ? "No filter: any task may use this time."

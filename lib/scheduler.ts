@@ -2,6 +2,7 @@ import "server-only";
 import { after } from "next/server";
 import { isBlockedStatus, USE_MOCK } from "./config";
 import { lengthOf } from "./length";
+import { BLOCK_KINDS, type BlockKind } from "./schedule";
 import { computeSpans, type Span } from "./spans";
 import { getSetting, iso, mcdb, setSetting, str, strOrNull, type Row } from "./db";
 import { getDelegations } from "./delegation";
@@ -103,7 +104,7 @@ export type SlotRow = {
   dirty: boolean;
   updatedAt: string;
 };
-export type BlockRow = PlanBlock & { label: string; googleEventId: string | null; dirty: boolean; updatedAt: string };
+export type BlockRow = PlanBlock & { label: string; kind: BlockKind; planKey: string | null; googleEventId: string | null; dirty: boolean; updatedAt: string };
 
 const arr = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 export const toSlot = (r: Row): SlotRow => ({
@@ -125,6 +126,8 @@ export const toBlock = (r: Row): BlockRow => ({
   departmentIds: arr(r.department_ids),
   taskIds: arr(r.task_ids),
   knowHowOnly: r.know_how_only === true,
+  kind: (BLOCK_KINDS as readonly string[]).includes(str(r.kind)) ? (str(r.kind) as BlockKind) : r.know_how_only === true ? "known" : "area",
+  planKey: strOrNull(r.plan_key),
   googleEventId: strOrNull(r.google_event_id),
   dirty: r.google_dirty === true,
   updatedAt: str(r.updated_text),
@@ -359,7 +362,16 @@ export async function runSchedule(opts: RunOptions = {}): Promise<ScheduleSummar
       }
     }
 
-    // 2. Everything the planner needs.
+    // 2. The block plan keeps the coming days filled (days that already have plan blocks stay as they are).
+    try {
+      const { applyBlockPlan, loadBlockPlan } = await import("./blockPlan");
+      const bp = await loadBlockPlan();
+      if (bp.enabled && bp.autoFill) await applyBlockPlan({ replace: false });
+    } catch (err) {
+      warnings.push(`Couldn't add the planned blocks: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    // 3. Everything the planner needs.
     const now = new Date();
     const nowISO = now.toISOString();
     const tz = settings.timeZone;
@@ -413,17 +425,22 @@ export async function runSchedule(opts: RunOptions = {}): Promise<ScheduleSummar
       else replaceable.push(s);
     }
 
-    // 3. Plan.
+    // 4. Plan.
     const result = planSchedule({
-      tasks: tasks.map(toPlanTask),
+      tasks: tasks.map((t) => {
+        // A project block takes everything under the project: give each task its ancestors.
+        const ancestorIds: string[] = [];
+        for (let p = t.parentId ? byId.get(t.parentId) : undefined, i = 0; p && i < 6; p = p.parentId ? byId.get(p.parentId) : undefined, i++) ancestorIds.push(p.id);
+        return { ...toPlanTask(t), ancestorIds };
+      }),
       busy,
-      blocks: blocks.map(({ id, label, start, end, departmentIds, taskIds, knowHowOnly }) => ({ id, label, start, end, departmentIds, taskIds, knowHowOnly })),
+      blocks: blocks.map(({ id, label, start, end, departmentIds, taskIds, knowHowOnly, kind }) => ({ id, label, start, end, departmentIds, taskIds, knowHowOnly, kind })),
       kept,
       settings,
       now: nowISO,
     });
 
-    // 4. Replace the unpinned future slots, reusing rows (and their Google events) task by task.
+    // 5. Replace the unpinned future slots, reusing rows (and their Google events) task by task.
     const pool = new Map<string, typeof slots>();
     for (const s of replaceable) pool.set(s.taskId, [...(pool.get(s.taskId) ?? []), s]);
     const queries = [];
@@ -464,7 +481,7 @@ export async function runSchedule(opts: RunOptions = {}): Promise<ScheduleSummar
     };
     await setSetting("scheduler_last", last);
 
-    // 5. Mirror to Google.
+    // 6. Mirror to Google.
     if (connected && opts.push !== "skip") {
       if (opts.push === "after") {
         google.pushed = "later";
@@ -542,7 +559,7 @@ export type WeekTask = {
 };
 export type WeekSlot = SlotRowPublic & { taskName: string; atRisk: boolean; inProgress: boolean };
 type SlotRowPublic = Pick<SlotRow, "id" | "taskId" | "blockId" | "start" | "end" | "pinned">;
-export type WeekBlock = Pick<BlockRow, "id" | "label" | "start" | "end" | "departmentIds" | "taskIds" | "knowHowOnly"> & {
+export type WeekBlock = Pick<BlockRow, "id" | "label" | "start" | "end" | "departmentIds" | "taskIds" | "knowHowOnly" | "kind" | "planKey"> & {
   report: BlockReport | null;
 };
 export type WeekData = {
@@ -631,7 +648,7 @@ export async function getWeek(start: string, tasks: Task[]): Promise<WeekData> {
 
   let spans: Span[] = [];
   try {
-    spans = await computeSpans(sql as never, tasks, settings, days[0], days[6], dayInZone(Date.now(), tz));
+    spans = await computeSpans(sql as never, tasks, settings, days[0], days[6]);
   } catch (err) {
     warnings.push(`Couldn't work out the missions: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -646,8 +663,8 @@ export async function getWeek(start: string, tasks: Task[]): Promise<WeekData> {
     google,
     database: true,
     busy,
-    blocks: blockRows.map(toBlock).map(({ id, label, start, end, departmentIds, taskIds, knowHowOnly }) => ({
-      id, label, start, end, departmentIds, taskIds, knowHowOnly, report: last?.overflowByBlock[id] ?? null,
+    blocks: blockRows.map(toBlock).map(({ id, label, start, end, departmentIds, taskIds, knowHowOnly, kind, planKey }) => ({
+      id, label, start, end, departmentIds, taskIds, knowHowOnly, kind, planKey, report: last?.overflowByBlock[id] ?? null,
     })),
     slots: slots.map((s) => ({
       id: s.id,

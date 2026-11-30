@@ -8,6 +8,8 @@ export type DbTask = {
   priority: string | null;
   level: Level | null;
   due: string | null;
+  /** When work starts (YYYY-MM-DD). */
+  start: string | null;
   estMin: number | null;
   estByAi: boolean;
   parentId: string | null;
@@ -118,6 +120,9 @@ export type DbBlock = {
   departmentIds: string[];
   taskIds: string[];
   knowHowOnly: boolean;
+  kind: "area" | "priority" | "unknown" | "known" | "free";
+  /** Made by the block plan (and replaced when it's applied again). */
+  fromPlan: boolean;
   /** Tasks the planner put inside the block. */
   slots: { taskId: string; start: string; end: string }[];
 };
@@ -145,6 +150,7 @@ export type DbTaskPatch = Partial<{
   priority: string | null;
   level: Level | null;
   due: string | null;
+  start: string | null;
   estMin: number | null;
   estByAi: boolean;
   parentId: string | null;

@@ -200,8 +200,28 @@ export type PlanTask = {
   focus: string | null;
   createdAt: string;
   parentId?: string | null;
+  /** Its parent, grandparent… (a project block takes everything under the project). */
+  ancestorIds?: string[];
   /** Someone else is doing it: nothing to plan for you. */
   delegated?: boolean;
+};
+
+/**
+ * What a block is kept for:
+ *   area      its departments and/or projects (none set: anything)
+ *   priority  the most important work: P0/P1, due within 2 days, or in today's plan
+ *   unknown   work you don't know how to do yet (discovery)
+ *   known     work you know how to do (batch it)
+ *   free      anything goes
+ */
+export const BLOCK_KINDS = ["area", "priority", "unknown", "known", "free"] as const;
+export type BlockKind = (typeof BLOCK_KINDS)[number];
+export const BLOCK_KIND_LABELS: Record<BlockKind, string> = {
+  area: "Department or project",
+  priority: "High priority",
+  unknown: "Discovery (don't know how yet)",
+  known: "Know-how (batch it)",
+  free: "Free: anything goes",
 };
 export type PlanInterval = { start: string; end: string };
 export type PlanBlock = {
@@ -212,6 +232,7 @@ export type PlanBlock = {
   departmentIds: string[];
   taskIds: string[];
   knowHowOnly: boolean;
+  kind?: BlockKind;
 };
 /** A slot that stays where it is: pinned, or in progress. */
 export type KeptSlot = { taskId: string; blockId: string | null; start: string; end: string };
@@ -268,9 +289,25 @@ export type PlanResult = {
  *   - departments set: the task is in one of them;
  *   - no filters at all: any task.
  */
-export function blockMatches(b: Pick<PlanBlock, "departmentIds" | "taskIds" | "knowHowOnly">, t: Pick<PlanTask, "id" | "departmentIds" | "knowHow">) {
-  if (b.taskIds.includes(t.id)) return true;
-  if (b.knowHowOnly && !t.knowHow) return false;
+export function blockMatches(
+  b: Pick<PlanBlock, "departmentIds" | "taskIds" | "knowHowOnly" | "kind">,
+  t: Pick<PlanTask, "id" | "departmentIds" | "knowHow"> & Partial<Pick<PlanTask, "ancestorIds" | "priority" | "focus" | "due">>,
+  now = Date.now(),
+  tz = "America/Toronto",
+) {
+  if (b.taskIds.includes(t.id) || t.ancestorIds?.some((a) => b.taskIds.includes(a))) return true;
+  const kind = b.kind ?? (b.knowHowOnly ? "known" : "area");
+  if (kind === "free") return true;
+  if (kind === "priority") {
+    const d = deadlineOf(t.due ?? null, tz);
+    return t.priority === "P0" || t.priority === "P1" || (d !== null && d - now <= NEAR_DUE_MS) || ["main", "dashboard", "today"].includes(t.focus ?? "");
+  }
+  if (kind === "unknown") {
+    if (t.knowHow) return false;
+    return b.departmentIds.length ? t.departmentIds.some((d) => b.departmentIds.includes(d)) : true;
+  }
+  if ((b.knowHowOnly || kind === "known") && !t.knowHow) return false;
+  if (kind === "known" && !b.departmentIds.length) return true;
   if (b.departmentIds.length) return t.departmentIds.some((d) => b.departmentIds.includes(d));
   return b.knowHowOnly || !b.taskIds.length;
 }
@@ -456,7 +493,7 @@ export function planSchedule(input: PlanInput): PlanResult {
   };
 
   const matchingRegions = (t: PlanTask) =>
-    sortedBlocks.filter((b) => blockRegions.has(b.id) && blockMatches(b, t)).map((b) => blockRegions.get(b.id)!);
+    sortedBlocks.filter((b) => blockRegions.has(b.id) && blockMatches(b, t, nowMs, input.settings.timeZone)).map((b) => blockRegions.get(b.id)!);
 
   // Pass 1, BLOCK MODE: matching tasks fill their blocks (before their due date), most urgent first.
   const overflowOf = new Map<string, string[]>(); // blockId -> task ids

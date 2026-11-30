@@ -5,7 +5,7 @@ import { BOARD_TAG } from "@/lib/config";
 import { mcdbOrThrow } from "@/lib/db";
 import { saveEstimates, suggestEstimates, type EstimateResult } from "@/lib/estimate";
 import { disconnect } from "@/lib/google";
-import { parseSchedulerSettings, zonedInstant } from "@/lib/schedule";
+import { BLOCK_KINDS, parseSchedulerSettings, zonedInstant, type BlockKind } from "@/lib/schedule";
 import { loadSchedulerSettings, runSchedule as run, saveSchedulerSettings, type ScheduleSummary } from "@/lib/scheduler";
 
 // The Calendar view's edits. Server actions are reachable by POST, so validate everything.
@@ -51,6 +51,7 @@ export type BlockInput = {
   departmentIds: string[];
   taskIds?: string[];
   knowHowOnly: boolean;
+  kind?: BlockKind;
 };
 
 async function cleanBlock(b: BlockInput) {
@@ -63,6 +64,8 @@ async function cleanBlock(b: BlockInput) {
   if (departmentIds.length > 20 || departmentIds.some((d) => typeof d !== "string" || !ID.test(d))) throw new Error("Bad department");
   if (taskIds.length > 50 || taskIds.some((d) => typeof d !== "string" || !ID.test(d))) throw new Error("Bad task");
   if (typeof b.knowHowOnly !== "boolean") throw new Error("Bad know-how switch");
+  if (b.kind !== undefined && !(BLOCK_KINDS as readonly string[]).includes(b.kind)) throw new Error("Bad block kind");
+  const kind: BlockKind = b.kind ?? (b.knowHowOnly ? "known" : "area");
   const { timeZone } = await loadSchedulerSettings();
   const start = zonedInstant(b.day, b.start, timeZone);
   const end = zonedInstant(b.day, b.end, timeZone);
@@ -74,7 +77,8 @@ async function cleanBlock(b: BlockInput) {
     end: new Date(end).toISOString(),
     departmentIds: [...new Set(departmentIds)],
     taskIds: [...new Set(taskIds)],
-    knowHowOnly: b.knowHowOnly,
+    knowHowOnly: kind === "known",
+    kind,
   };
 }
 
@@ -82,8 +86,8 @@ export async function createBlock(input: BlockInput): Promise<ActionResult> {
   return wrap(async () => {
     const b = await cleanBlock(input);
     const sql = await mcdbOrThrow();
-    await sql`INSERT INTO mc_blocks (id, label, start_at, end_at, department_ids, task_ids, know_how_only, google_dirty)
-      VALUES (${crypto.randomUUID()}, ${b.label}, ${b.start}, ${b.end}, ${b.departmentIds}, ${b.taskIds}, ${b.knowHowOnly}, true)`;
+    await sql`INSERT INTO mc_blocks (id, label, start_at, end_at, department_ids, task_ids, know_how_only, kind, google_dirty)
+      VALUES (${crypto.randomUUID()}, ${b.label}, ${b.start}, ${b.end}, ${b.departmentIds}, ${b.taskIds}, ${b.knowHowOnly}, ${b.kind}, true)`;
     return replan();
   });
 }
@@ -94,7 +98,7 @@ export async function updateBlock(id: string, input: BlockInput): Promise<Action
     const b = await cleanBlock(input);
     const sql = await mcdbOrThrow();
     const rows = await sql`UPDATE mc_blocks SET label = ${b.label}, start_at = ${b.start}, end_at = ${b.end},
-      department_ids = ${b.departmentIds}, task_ids = ${b.taskIds}, know_how_only = ${b.knowHowOnly},
+      department_ids = ${b.departmentIds}, task_ids = ${b.taskIds}, know_how_only = ${b.knowHowOnly}, kind = ${b.kind},
       google_dirty = true, updated_at = now() WHERE id = ${id} RETURNING id`;
     if (!rows.length) throw new Error("That block no longer exists.");
     return replan();

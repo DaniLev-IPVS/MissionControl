@@ -11,6 +11,8 @@ export type Task = {
   priority: string | null;
   level: Level | null; // project > mission > task
   due: string | null;
+  /** When work starts (YYYY-MM-DD). Optional; personal board only. */
+  start?: string | null;
   estMin: number | null;
   departmentIds: string[];
   parentId: string | null;

@@ -45,6 +45,10 @@ export function cleanTaskPatch(p: DbTaskPatch): DbTaskPatch {
     if (p.due !== null && !DAY.test(p.due) && !isISO(p.due)) throw new Error("Bad due date");
     c.due = p.due;
   }
+  if (p.start !== undefined) {
+    if (p.start !== null && !DAY.test(p.start)) throw new Error("Bad start date");
+    c.start = p.start;
+  }
   if (p.estMin !== undefined) {
     if (p.estMin !== null && (!Number.isFinite(p.estMin) || p.estMin <= 0 || p.estMin > 240)) throw new Error("Bad length (5 minutes to 4 hours)");
     c.estMin = p.estMin === null ? null : snapLength(p.estMin);

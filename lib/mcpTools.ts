@@ -51,7 +51,7 @@ function boardTask(t: Task, depts: Map<string, string>) {
 /** Turn the MCP field names into the task API's. */
 function patchFrom(a: Json) {
   const p: Json = {};
-  for (const k of ["name", "status", "priority", "due", "level", "noise", "parent", "sprint", "departments"]) if (a[k] !== undefined) p[k] = a[k];
+  for (const k of ["name", "status", "priority", "due", "start", "level", "noise", "parent", "sprint", "departments"]) if (a[k] !== undefined) p[k] = a[k];
   if (a.est_min !== undefined) p.estMin = a.est_min;
   if (a.done_at !== undefined) p.doneAt = a.done_at;
   if (a.lane !== undefined) {
@@ -68,6 +68,7 @@ const fields = {
   priority: { type: ["string", "null"], enum: ["P0", "P1", "P2", null] },
   level: { type: "string", enum: LEVELS, description: "project > mission > task. A project has no parent, a mission sits under a project, a task under a mission." },
   due: { type: ["string", "null"], description: "YYYY-MM-DD, or null to clear." },
+  start: { type: ["string", "null"], description: "When work starts, YYYY-MM-DD. Missions and projects show on the calendar from their start." },
   est_min: { type: ["number", "null"], description: "Estimated minutes." },
   parent: { type: ["string", "null"], description: "Parent id or name (one level up), or null to clear." },
   departments: { type: "array", items: { type: "string" }, description: "Department names or ids (replaces the list)." },

@@ -9,7 +9,7 @@ import { fetchSprintLog, getSprintSettings, maybeRollover } from "@/lib/sprints"
 
 /** Focus blocks with the tasks the planner put inside them (most recent 400). */
 async function fetchBlocks(sql: NonNullable<Awaited<ReturnType<typeof mcdb>>>): Promise<DbBlock[]> {
-  const rows = await sql`SELECT b.id, b.label, b.start_at::text AS s, b.end_at::text AS e, b.department_ids, b.task_ids, b.know_how_only,
+  const rows = await sql`SELECT b.id, b.label, b.start_at::text AS s, b.end_at::text AS e, b.department_ids, b.task_ids, b.know_how_only, b.kind, b.plan_key,
       COALESCE((SELECT json_agg(json_build_object('taskId', x.task_id, 'start', x.start_at, 'end', x.end_at) ORDER BY x.start_at)
         FROM mc_slots x WHERE x.block_id = b.id), '[]') AS slots
     FROM mc_blocks b ORDER BY b.start_at DESC LIMIT 400`;
@@ -21,6 +21,8 @@ async function fetchBlocks(sql: NonNullable<Awaited<ReturnType<typeof mcdb>>>): 
     departmentIds: (r.department_ids as string[]) ?? [],
     taskIds: (r.task_ids as string[]) ?? [],
     knowHowOnly: r.know_how_only === true,
+    kind: (["area", "priority", "unknown", "known", "free"].includes(String(r.kind)) ? String(r.kind) : r.know_how_only === true ? "known" : "area") as DbBlock["kind"],
+    fromPlan: !!r.plan_key,
     slots: ((r.slots as { taskId: string; start: string; end: string }[]) ?? []).map((x) => ({
       taskId: x.taskId, start: new Date(x.start).toISOString(), end: new Date(x.end).toISOString(),
     })),

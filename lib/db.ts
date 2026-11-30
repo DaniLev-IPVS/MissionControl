@@ -151,6 +151,11 @@ export const DB_SCHEMA = [
   `ALTER TABLE mc_blocks ADD COLUMN IF NOT EXISTS google_dirty boolean NOT NULL DEFAULT true`,
   `ALTER TABLE mc_slots ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now()`,
   `ALTER TABLE mc_blocks ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now()`,
+  // When work starts (a day). Missions and projects show on the calendar from their start.
+  `ALTER TABLE mc_tasks ADD COLUMN IF NOT EXISTS start_date text`,
+  // Block kinds (area, priority, unknown, known, free), and which block plan made a block.
+  `ALTER TABLE mc_blocks ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'area'`,
+  `ALTER TABLE mc_blocks ADD COLUMN IF NOT EXISTS plan_key text`,
   // Google events whose slot or block is gone here, waiting to be deleted in Google.
   `CREATE TABLE IF NOT EXISTS mc_google_trash (
     event_id text PRIMARY KEY,
