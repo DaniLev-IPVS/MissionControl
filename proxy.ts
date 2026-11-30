@@ -17,10 +17,14 @@ export async function proxy(request: NextRequest) {
   if (request.nextUrl.pathname.startsWith("/api/")) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
-  return NextResponse.redirect(new URL("/login", request.url));
+  // Back to where you were going after logging in (the MCP consent page needs this).
+  const login = new URL("/login", request.url);
+  if (request.nextUrl.pathname !== "/") login.searchParams.set("next", request.nextUrl.pathname + request.nextUrl.search);
+  return NextResponse.redirect(login);
 }
 
 export const config = {
-  // Everything except the login page, the Notion webhook and static assets.
-  matcher: ["/((?!login|api/notion/webhook|_next/static|_next/image|favicon.ico).*)"],
+  // Everything except the login page, the Notion webhook, static assets, and the MCP server with
+  // its OAuth endpoints (those check their own tokens; the consent page stays behind the login).
+  matcher: ["/((?!login|api/notion/webhook|mcp|\\.well-known|oauth/register|oauth/token|_next/static|_next/image|favicon.ico).*)"],
 };

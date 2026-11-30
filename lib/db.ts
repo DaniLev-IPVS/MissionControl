@@ -156,6 +156,34 @@ export const DB_SCHEMA = [
     event_id text PRIMARY KEY,
     created_at timestamptz NOT NULL DEFAULT now()
   )`,
+  // MCP connectors (ChatGPT, Claude): OAuth clients, one-time codes and tokens. Secrets, codes
+  // and tokens are stored as SHA-256 hashes only.
+  `CREATE TABLE IF NOT EXISTS mc_oauth_clients (
+    id text PRIMARY KEY,
+    name text NOT NULL DEFAULT '',
+    redirect_uris jsonb NOT NULL DEFAULT '[]',
+    secret_hash text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    approved_at timestamptz,
+    last_used_at timestamptz
+  )`,
+  `CREATE TABLE IF NOT EXISTS mc_oauth_codes (
+    code_hash text PRIMARY KEY,
+    client_id text NOT NULL,
+    redirect_uri text NOT NULL,
+    challenge text NOT NULL,
+    scope text NOT NULL DEFAULT '',
+    expires_at timestamptz NOT NULL,
+    used boolean NOT NULL DEFAULT false
+  )`,
+  `CREATE TABLE IF NOT EXISTS mc_oauth_tokens (
+    token_hash text PRIMARY KEY,
+    kind text NOT NULL,
+    client_id text NOT NULL,
+    scope text NOT NULL DEFAULT '',
+    expires_at timestamptz NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`,
 ];
 
 let ready: Promise<void> | null = null;

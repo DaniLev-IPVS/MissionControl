@@ -201,7 +201,9 @@ export async function login(_: unknown, form: FormData) {
     path: "/",
     maxAge: 60 * 60 * 24 * 30,
   });
-  redirect("/");
+  // Only paths on this site (the MCP consent page sends you here and back).
+  const next = String(form.get("next") ?? "");
+  redirect(next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : "/");
 }
 
 export async function logout() {

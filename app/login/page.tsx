@@ -1,12 +1,17 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useState } from "react";
 import { Eye, EyeOff, Lock, Mail, Zap } from "lucide-react";
 import { login } from "@/app/actions";
 
 export default function LoginPage() {
   const [state, action, pending] = useActionState(login, null);
   const [show, setShow] = useState(false);
+  const [next, setNext] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setNext(new URLSearchParams(window.location.search).get("next") ?? ""), 0);
+    return () => clearTimeout(t);
+  }, []);
 
   return (
     <main className="grid min-h-dvh place-items-center px-4 py-10">
@@ -20,6 +25,7 @@ export default function LoginPage() {
         </div>
 
         <form action={action} className="space-y-4 rounded-[28px] p-6 glass-strong">
+          <input type="hidden" name="next" value={next} />
           <label className="block">
             <span className="text-xs font-semibold text-ink-2">Email</span>
             <span className="relative mt-1.5 block">

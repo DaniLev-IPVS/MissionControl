@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { AudioLines, CalendarClock, Check, Copy, Database, ExternalLink, LogOut, NotebookTabs, RefreshCw, Sparkles, Unplug, UserRound } from "lucide-react";
+import { AudioLines, CalendarClock, Cable, Check, Copy, Database, ExternalLink, LogOut, NotebookTabs, RefreshCw, Sparkles, Unplug, UserRound } from "lucide-react";
+import { connectedApps, disconnectApp } from "@/app/oauth-actions";
+import type { Client } from "@/lib/oauth";
 import { logout } from "@/app/actions";
 import { disconnectGoogle } from "@/app/schedule-actions";
 import type { IntegrationStatus } from "@/lib/integrations";
@@ -117,6 +119,7 @@ export function ProfileSheet({ onClose }: { onClose: () => void }) {
                 <Setup vars={["GPT_LIVE_KEY"]} note="An OpenAI API key." />
               )}
             </Card>
+            <McpCard />
           </Section>
 
           {/* Calendar */}
@@ -239,6 +242,62 @@ function GoogleSetup({ redirect, missing }: { redirect: string; missing: string[
 }
 
 // ---- Small pieces ---------------------------------------------------------------------------
+
+/** Connect ChatGPT or Claude to Mission Control over MCP, and the apps already connected. */
+function McpCard() {
+  const [apps, setApps] = useState<Client[] | null>(null);
+  const [url, setUrl] = useState("");
+  const load = useCallback(() => connectedApps().then(setApps).catch(() => setApps([])), []);
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setUrl(`${window.location.origin}/mcp`);
+      load();
+    }, 0);
+    return () => clearTimeout(t);
+  }, [load]);
+  return (
+    <Card
+      icon={<Cable className="size-4" />}
+      tint="bg-success/15 text-success"
+      name="ChatGPT & Claude apps (MCP)"
+      what="Use Mission Control from your ChatGPT or Claude subscription: read the board, add, change and finish tasks. No API keys or extra tokens."
+      status={apps?.length ? "on" : "ready"}
+      statusText={apps?.length ? `${apps.length} connected` : "Ready to connect"}
+    >
+      <div className="space-y-2 text-[13px] text-ink-2">
+        <p>Add this as a custom connector, then sign in here when it asks:</p>
+        <CopyRow value={url} />
+        <ul className="list-disc space-y-0.5 pl-4 text-xs text-ink-3">
+          <li><b className="text-ink-2">ChatGPT:</b> Settings → Apps &amp; Connectors → Advanced → Developer mode on, then Create. Paste the URL, authentication OAuth.</li>
+          <li><b className="text-ink-2">Claude:</b> Settings → Connectors → Add custom connector. Paste the URL.</li>
+        </ul>
+        {!!apps?.length && (
+          <ul className="space-y-1 pt-1">
+            {apps.map((a) => (
+              <li key={a.id} className="flex items-center gap-2 rounded-lg bg-black/25 px-2.5 py-1.5 ring-1 ring-white/8">
+                <span className="min-w-0 flex-1 truncate">
+                  {a.name || "MCP app"}
+                  <span className="ml-2 text-[11px] text-ink-3">{a.lastUsedAt ? `used ${a.lastUsedAt.slice(0, 10)}` : `connected ${a.approvedAt?.slice(0, 10) ?? ""}`}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!confirm(`Disconnect ${a.name || "this app"}? It loses access at once.`)) return;
+                    await disconnectApp(a.id);
+                    load();
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold text-ink-3 hover:bg-white/10 hover:text-danger-hi"
+                >
+                  <Unplug className="size-3" /> Disconnect
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </Card>
+  );
+}
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
