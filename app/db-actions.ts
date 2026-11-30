@@ -100,6 +100,30 @@ function cleanTaskPatch(p: DbTaskPatch): DbTaskPatch {
   return c;
 }
 
+const NEEDS_PARENT: Record<string, string> = { mission: "project", task: "mission" };
+
+/** Levels nest one way only: project > mission > task. A missing parent is allowed (it shows
+ *  under "Missions without a project"), a wrong one isn't. */
+async function checkLevels(items: { id: string | null; level?: string | null; parentId?: string | null }[]) {
+  const sql = await mcdbOrThrow();
+  for (const it of items) {
+    if (it.level === undefined && it.parentId === undefined) continue;
+    let level = it.level ?? null;
+    let parentId = it.parentId ?? null;
+    if (it.id && (it.level === undefined || it.parentId === undefined)) {
+      const [row] = await sql`SELECT level, parent_id FROM mc_tasks WHERE id = ${it.id}`;
+      if (it.level === undefined) level = (row?.level as string) ?? null;
+      if (it.parentId === undefined) parentId = (row?.parent_id as string) ?? null;
+    }
+    if (!parentId || !level) continue;
+    if (level === "project") throw new Error("A project is the top line: it can't sit under another item.");
+    const [parent] = await sql`SELECT name, level FROM mc_tasks WHERE id = ${parentId}`;
+    const want = NEEDS_PARENT[level];
+    if (want && parent && parent.level !== want)
+      throw new Error(`A ${level} goes under a ${want}, and “${parent.name}” is a ${parent.level ?? "item with no level"}.`);
+  }
+}
+
 /** Sprints are a timeline: once one has ended, nothing new goes into it. */
 async function refuseClosedSprints(sprintIds: (string | null | undefined)[]) {
   const wanted = [...new Set(sprintIds.filter((x): x is string => typeof x === "string" && ID.test(x)))];
@@ -119,6 +143,7 @@ export async function updateDbTasks(changes: { id: string; patch: DbTaskPatch }[
     });
     const sql = await mcdbOrThrow();
     await refuseClosedSprints(clean.map((c) => c.patch.sprintId));
+    await checkLevels(clean.map((c) => ({ id: c.id, level: c.patch.level, parentId: c.patch.parentId })));
     for (const c of clean) {
       if (c.patch.parentId) {
         if (c.patch.parentId === c.id) throw new Error("A task can't be its own parent");
@@ -139,6 +164,7 @@ export async function createDbTasks(tasks: DbNewTask[]) {
     if (!Array.isArray(tasks) || tasks.length > 50) throw new Error("Too many new tasks at once");
     const created: { tempId: string; id: string }[] = [];
     await refuseClosedSprints(tasks.map((t) => t.sprintId));
+    await checkLevels(tasks.filter((t) => !t.parentId?.startsWith("tmp-")).map((t) => ({ id: null, level: t.level ?? "task", parentId: t.parentId ?? null })));
     const current = await fetchCurrentSprintId();
     for (const t of tasks) {
       if (!ID.test(t.tempId)) throw new Error("Bad temp id");

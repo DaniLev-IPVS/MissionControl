@@ -12,6 +12,7 @@ import {
   CalendarClock,
   ChartGantt,
   Columns3,
+  DownloadCloud,
   Filter as FilterIcon,
   LayoutList,
   ListChecks,
@@ -24,7 +25,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { deleteDbView, saveDbView } from "@/app/db-actions";
+import { deleteDbView, importNotionNow, saveDbView } from "@/app/db-actions";
 import { DB_TYPE, LAYOUTS_FOR, LAYOUT_LABELS, type DbKind, type DbTask, type FilterOp, type Layout, type SavedView, type ViewConfig, type Filter } from "@/lib/db-types";
 import { CalendarView } from "../CalendarView";
 import { TimelineView } from "../TimelineView";
@@ -138,6 +139,7 @@ export function Workspace({ kind, calendarDocked, onDockCalendar, jump }: { kind
 
   return (
     <div className="space-y-3">
+      {db.readOnly && data.tasks.length > 0 && <PreviewBar />}
       {/* ---- View tabs */}
       <div role="tablist" aria-label="Views" className="scroll-thin flex items-center gap-1 overflow-x-auto border-b border-white/8 pb-px">
         {tabs.map((t) => {
@@ -235,6 +237,36 @@ export function Workspace({ kind, calendarDocked, onDockCalendar, jump }: { kind
         <PeriodTimeline kind={kind} rows={rows} />
       )}
       {toolbar && <p className="text-xs text-ink-3">{rows.length} of {allRows.length} shown</p>}
+    </div>
+  );
+}
+
+/** Before the switch the database is a copy of Notion: say so, and let it be refreshed. */
+function PreviewBar() {
+  const { data, act, flash } = useDb();
+  const [busy, setBusy] = useState(false);
+  const at = data.lastImport?.at;
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-2xl px-4 py-2.5 text-[13px] glass ring-1 ring-warning/30">
+      <span className="text-ink-2">
+        <b className="font-semibold text-warning">Copy of your Notion board</b>
+        {at && <> · copied {new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</>}
+        {" · "}read-only until the board switches to Neon. Changes made in Notion show after an import.
+      </span>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          const r = await act(importNotionNow());
+          setBusy(false);
+          if (r) flash(`Copied again: ${r.tasks} tasks, ${r.departments} departments, ${r.sprints} sprints.`);
+        }}
+        className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3 text-xs font-semibold text-white hover:bg-primary-hi disabled:opacity-50"
+      >
+        <DownloadCloud className="size-3.5" />
+        {busy ? "Importing…" : "Import again"}
+      </button>
     </div>
   );
 }

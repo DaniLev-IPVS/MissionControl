@@ -39,21 +39,34 @@ export function treeHue(id: string) {
   return TREE_HUES[h % TREE_HUES.length];
 }
 
+/** A heading in the tree that holds items missing a level above them. */
+export type BucketRow = { bucket: "no-project" | "no-mission"; key: string; label: string; count: number };
+export type TreeItem = TreeRow | BucketRow;
+export const isBucket = (x: TreeItem): x is BucketRow => "bucket" in x;
+
 /**
  * Project > mission > task as a tree: sub-items sit right under their parent when the parent is
  * in the list, and only show while it's open. A row whose parent is filtered out becomes a root.
+ *
+ * Levels are kept honest: projects are the top line. A mission that has no project, or a task
+ * with no mission, never sits beside the projects; it goes under a heading that says what's
+ * missing ("Missions without a project", "Tasks without a mission"), at the end.
  */
-export function buildTree(list: DbTask[], isOpen: (id: string) => boolean): TreeRow[] {
+export function buildTree(list: DbTask[], isOpen: (id: string) => boolean, scope = ""): TreeItem[] {
   const inList = new Set(list.map((t) => t.id));
   const children = new Map<string, DbTask[]>();
   const roots: DbTask[] = [];
+  const noProject: DbTask[] = [];
+  const noMission: DbTask[] = [];
   for (const t of list) {
     if (t.parentId && t.parentId !== t.id && inList.has(t.parentId)) {
       if (!children.has(t.parentId)) children.set(t.parentId, []);
       children.get(t.parentId)!.push(t);
-    } else roots.push(t);
+    } else if (t.parentId || t.level === "project") roots.push(t); // its parent is just filtered out
+    else if (t.level === "mission") noProject.push(t);
+    else noMission.push(t);
   }
-  const out: TreeRow[] = [];
+  const out: TreeItem[] = [];
   const seen = new Set<string>();
   const walk = (t: DbTask, depth: number, hue: number) => {
     if (seen.has(t.id)) return;
@@ -66,12 +79,20 @@ export function buildTree(list: DbTask[], isOpen: (id: string) => boolean): Tree
     }
   };
   for (const r of roots) walk(r, 0, treeHue(r.parentId ?? r.id));
+  const bucket = (kind: BucketRow["bucket"], label: string, items: DbTask[]) => {
+    if (!items.length) return;
+    const key = `__${kind}${scope ? `:${scope}` : ""}`;
+    out.push({ bucket: kind, key, label, count: items.length });
+    if (isOpen(key)) for (const t of items) walk(t, 1, treeHue(key));
+  };
+  bucket("no-project", "Missions without a project", noProject);
+  bucket("no-mission", "Tasks without a mission", noMission);
   return out;
 }
 
 /** Order rows so sub-items sit right under their parent (every level open). */
 export function nestTasks(list: DbTask[]): { task: DbTask; depth: number }[] {
-  return buildTree(list, () => true);
+  return buildTree(list, () => true).filter((x): x is TreeRow => !isBucket(x));
 }
 
 // ---- Colors (Notion's palette, tuned for the dark glass) ---------------------------------
