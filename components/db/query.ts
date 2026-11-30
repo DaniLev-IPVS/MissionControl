@@ -1,6 +1,6 @@
-// Filtering, sorting and grouping for the Database view. Pure functions over loaded rows.
-import { ALL_STATUSES, LEVELS, LEVEL_LABELS, PRIORITIES, STATUS_GROUPS, isDoneStatus } from "@/lib/config";
-import type { DbDepartment, DbField, DbSprint, DbTask, Filter, GroupField, Sort, ViewConfig } from "@/lib/db-types";
+// Shared helpers for the Database view: lookups, nesting, colors, lengths.
+import { STATUS_GROUPS } from "@/lib/config";
+import type { DbDepartment, DbSprint, DbTask } from "@/lib/db-types";
 
 export type Lookup = {
   departments: Map<string, DbDepartment>;
@@ -16,165 +16,62 @@ export function makeLookup(tasks: DbTask[], departments: DbDepartment[], sprints
   };
 }
 
-/** The ids a relation field holds on a task ("" = empty). */
-function relIds(t: DbTask, field: DbField): string[] {
-  switch (field) {
-    case "department": return t.departmentIds;
-    case "sprint": return t.sprintId ? [t.sprintId] : [];
-    case "parent": return t.parentId ? [t.parentId] : [];
-    case "status": return [t.status];
-    case "priority": return t.priority ? [t.priority] : [];
-    case "level": return t.level ? [t.level] : [];
-    default: return [];
-  }
-}
-
-function scalar(t: DbTask, field: DbField, lk: Lookup): string | number | null {
-  switch (field) {
-    case "name": return t.name.toLowerCase();
-    case "status": return ALL_STATUSES.indexOf(t.status as (typeof ALL_STATUSES)[number]);
-    case "priority": return t.priority ? PRIORITIES.indexOf(t.priority as (typeof PRIORITIES)[number]) : null;
-    case "level": return t.level ? LEVELS.indexOf(t.level) : null;
-    case "department": return t.departmentIds.map((id) => lk.departments.get(id)?.name ?? "").sort()[0]?.toLowerCase() ?? null;
-    case "sprint": return t.sprintId ? (lk.sprints.get(t.sprintId)?.startDate ?? lk.sprints.get(t.sprintId)?.name ?? null) : null;
-    case "parent": return t.parentId ? (lk.tasks.get(t.parentId)?.name.toLowerCase() ?? null) : null;
-    case "due": return t.due ? t.due.slice(0, 10) : null;
-    case "estMin": return t.estMin;
-    case "createdAt": return t.createdAt;
-    case "doneAt": return t.doneAt;
-  }
-}
-
-function matches(t: DbTask, f: Filter, lk: Lookup, currentSprintId: string | null): boolean {
-  if (f.field === "name") {
-    const v = (f.values[0] ?? "").toLowerCase();
-    if (f.op === "empty") return !t.name.trim();
-    if (f.op === "not_empty") return !!t.name.trim();
-    return f.op === "is_not" ? !t.name.toLowerCase().includes(v) : t.name.toLowerCase().includes(v);
-  }
-  if (f.field === "due" || f.field === "createdAt" || f.field === "doneAt" || f.field === "estMin") {
-    const raw = scalar(t, f.field, lk);
-    if (f.op === "empty") return raw === null;
-    if (f.op === "not_empty") return raw !== null;
-    if (raw === null) return false;
-    const v = f.values[0] ?? "";
-    if (!v) return true;
-    const a = typeof raw === "number" ? raw : String(raw).slice(0, 10);
-    const b = typeof raw === "number" ? Number(v) : v;
-    if (f.op === "before") return a < b;
-    if (f.op === "after") return a > b;
-    return a === b;
-  }
-  const have = relIds(t, f.field);
-  if (f.op === "empty") return have.length === 0;
-  if (f.op === "not_empty") return have.length > 0;
-  // "current" stands for whichever sprint is Current right now.
-  const wanted = f.values.map((v) => (v === "current" ? (currentSprintId ?? "") : v));
-  if (!wanted.length) return true;
-  const any = have.some((h) => wanted.includes(h));
-  return f.op === "is_not" ? !any : any;
-}
-
-export function applyView(tasks: DbTask[], view: ViewConfig, lk: Lookup, currentSprintId: string | null, search: string) {
-  const q = search.trim().toLowerCase();
-  const list = tasks.filter(
-    (t) =>
-      (view.showDone || !isDoneStatus(t.status)) &&
-      (!q || t.name.toLowerCase().includes(q)) &&
-      view.filters.every((f) => matches(t, f, lk, currentSprintId)),
-  );
-  return sortTasks(list, view.sorts, lk);
-}
-
-export function sortTasks(list: DbTask[], sorts: Sort[], lk: Lookup) {
-  const keys = sorts.length ? sorts : [{ field: "createdAt" as DbField, dir: "asc" as const }];
-  return [...list].sort((a, b) => {
-    for (const s of keys) {
-      const x = scalar(a, s.field, lk);
-      const y = scalar(b, s.field, lk);
-      if (x === y) continue;
-      // Empty values always sink to the bottom, like Notion.
-      if (x === null) return 1;
-      if (y === null) return -1;
-      const c = x < y ? -1 : 1;
-      return s.dir === "asc" ? c : -c;
-    }
-    return a.position - b.position;
-  });
-}
-
-export type Group = { key: string; label: string; color?: string; tasks: DbTask[] };
-
 const EMPTY = "__none";
-
-/** Group rows by a field. A task under two departments shows in both, like Notion. */
-export function groupTasks(list: DbTask[], by: GroupField, lk: Lookup, departments: DbDepartment[], sprints: DbSprint[], showEmpty = false): Group[] {
-  if (by === "none") return [{ key: "all", label: "All", tasks: list }];
-  const buckets = new Map<string, DbTask[]>();
-  for (const t of list) {
-    const keys = relIds(t, by);
-    for (const k of keys.length ? keys : [EMPTY]) {
-      if (!buckets.has(k)) buckets.set(k, []);
-      buckets.get(k)!.push(t);
-    }
-  }
-  let order: { key: string; label: string; color?: string }[];
-  switch (by) {
-    case "status":
-      order = ALL_STATUSES.map((s) => ({ key: s, label: s, color: statusColor(s) }));
-      break;
-    case "priority":
-      order = PRIORITIES.map((p) => ({ key: p, label: p }));
-      break;
-    case "level":
-      order = LEVELS.map((l) => ({ key: l, label: LEVEL_LABELS[l] }));
-      break;
-    case "department":
-      order = departments.filter((d) => !d.archived || buckets.has(d.id)).map((d) => ({ key: d.id, label: d.name, color: d.color }));
-      break;
-    case "sprint":
-      order = [...sprints]
-        .sort((a, b) => SPRINT_RANK[a.status] - SPRINT_RANK[b.status] || (b.startDate ?? "").localeCompare(a.startDate ?? ""))
-        .map((s) => ({ key: s.id, label: `${s.name}${s.status === "Current" ? " · current" : ""}` }));
-      break;
-    case "parent":
-      order = [...buckets.keys()].filter((k) => k !== EMPTY).map((k) => ({ key: k, label: lk.tasks.get(k)?.name ?? "(not loaded)" }))
-        .sort((a, b) => a.label.localeCompare(b.label));
-      break;
-  }
-  const groups: Group[] = order
-    .filter((o) => showEmpty || buckets.has(o.key))
-    .map((o) => ({ ...o, tasks: buckets.get(o.key) ?? [] }));
-  if (buckets.has(EMPTY) || showEmpty) groups.push({ key: EMPTY, label: `No ${by}`, tasks: buckets.get(EMPTY) ?? [] });
-  return groups;
-}
 
 export const isEmptyGroup = (key: string) => key === EMPTY;
 
 const SPRINT_RANK: Record<DbSprint["status"], number> = { Current: 0, Next: 1, Future: 2, Last: 3, Past: 4 };
 export const sprintRank = (s: DbSprint) => SPRINT_RANK[s.status];
 
-/** Order rows so sub-items sit right under their parent (when the parent is in the list). */
-export function nestTasks(list: DbTask[]): { task: DbTask; depth: number }[] {
+export type TreeRow = {
+  task: DbTask;
+  depth: number;
+  /** Sub-items of this row that are in the list (open or closed). */
+  childCount: number;
+  /** Ring color, shared by siblings: it comes from the parent (a root uses its own id). */
+  hue: number;
+};
+
+const TREE_HUES = [210, 265, 150, 25, 330, 185, 45, 290, 100, 0, 235, 160];
+export function treeHue(id: string) {
+  let h = 0;
+  for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return TREE_HUES[h % TREE_HUES.length];
+}
+
+/**
+ * Project > mission > task as a tree: sub-items sit right under their parent when the parent is
+ * in the list, and only show while it's open. A row whose parent is filtered out becomes a root.
+ */
+export function buildTree(list: DbTask[], isOpen: (id: string) => boolean): TreeRow[] {
   const inList = new Set(list.map((t) => t.id));
   const children = new Map<string, DbTask[]>();
   const roots: DbTask[] = [];
   for (const t of list) {
-    if (t.parentId && inList.has(t.parentId)) {
+    if (t.parentId && t.parentId !== t.id && inList.has(t.parentId)) {
       if (!children.has(t.parentId)) children.set(t.parentId, []);
       children.get(t.parentId)!.push(t);
     } else roots.push(t);
   }
-  const out: { task: DbTask; depth: number }[] = [];
-  const walk = (t: DbTask, depth: number, seen: Set<string>) => {
+  const out: TreeRow[] = [];
+  const seen = new Set<string>();
+  const walk = (t: DbTask, depth: number, hue: number) => {
     if (seen.has(t.id)) return;
     seen.add(t.id);
-    out.push({ task: t, depth });
-    for (const c of children.get(t.id) ?? []) walk(c, depth + 1, seen);
+    const kids = children.get(t.id) ?? [];
+    out.push({ task: t, depth, childCount: kids.length, hue });
+    if (kids.length && isOpen(t.id)) {
+      const childHue = treeHue(t.id);
+      for (const c of kids) walk(c, depth + 1, childHue);
+    }
   };
-  const seen = new Set<string>();
-  for (const r of roots) walk(r, 0, seen);
+  for (const r of roots) walk(r, 0, treeHue(r.parentId ?? r.id));
   return out;
+}
+
+/** Order rows so sub-items sit right under their parent (every level open). */
+export function nestTasks(list: DbTask[]): { task: DbTask; depth: number }[] {
+  return buildTree(list, () => true);
 }
 
 // ---- Colors (Notion's palette, tuned for the dark glass) ---------------------------------
@@ -192,8 +89,8 @@ export const statusGroupOf = (s: string) =>
   (Object.entries(STATUS_GROUPS).find(([, list]) => (list as readonly string[]).includes(s))?.[0] ?? "todo") as keyof typeof STATUS_GROUPS;
 
 /** Default values a new row gets when added inside a group (so it lands in that group). */
-export function groupDefaults(by: GroupField, key: string): Partial<DbTask> {
-  if (key === EMPTY || key === "all") return {};
+export function groupDefaults(by: string | null, key: string): Partial<DbTask> {
+  if (!by || key === EMPTY || key === "all") return {};
   switch (by) {
     case "status": return { status: key };
     case "priority": return { priority: key };

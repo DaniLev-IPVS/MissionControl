@@ -2,7 +2,7 @@
 // /api/screen. One shape for both, run by the same code in the browser (lib/screenRunner.ts).
 // Tasks are named by Notion page id, by exact name, or (in GPT Live) by alias like t12.
 
-export const SCREEN_VIEWS = ["focus", "plan", "calendar", "database", "timeline", "knowhow", "days", "tokens", "company", "worries"] as const;
+export const SCREEN_VIEWS = ["focus", "plan", "calendar", "database", "tasks", "departments", "sprints", "blocks", "timeline", "knowhow", "days", "tokens", "company", "worries"] as const;
 export type ScreenView = (typeof SCREEN_VIEWS)[number];
 
 export type ScreenFilterArgs = {

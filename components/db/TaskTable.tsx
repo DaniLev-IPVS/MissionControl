@@ -1,13 +1,16 @@
 "use client";
 
-import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
-import { Check, ChevronDown, ChevronRight, CornerDownRight, Plus, Sparkles } from "lucide-react";
+import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import { Check, ChevronDown, ChevronRight, Plus, Sparkles } from "lucide-react";
 import { ALL_STATUSES, CHILD_LEVEL, LEVELS, LEVEL_LABELS, PRIORITIES, isDoneStatus } from "@/lib/config";
-import type { DbField, DbTask, ViewConfig } from "@/lib/db-types";
+import { isClosedSprint, type DbTask } from "@/lib/db-types";
 import { cx, LevelBadge, PriorityPill } from "../ui";
 import { DateCell, EditableText, Pill, PickerCell, StatusPill, type Option } from "./cells";
 import { useDb } from "./DatabaseView";
-import { fmtLength, groupDefaults, groupTasks, isEmptyGroup, nestTasks, parseLength, statusColor } from "./query";
+import { buildTree, fmtLength, groupDefaults, isEmptyGroup, parseLength, statusColor, treeHue, type TreeRow } from "./query";
+import type { Group } from "./schema";
+
+type DbField = "name" | "status" | "department" | "sprint" | "priority" | "level" | "due" | "estMin" | "parent" | "createdAt" | "doneAt";
 
 const COLUMNS: { field: DbField; width: string }[] = [
   { field: "status", width: "w-36" },
@@ -27,28 +30,75 @@ const HEAD: Record<DbField, string> = {
   due: "Due", estMin: "Length", parent: "Parent", createdAt: "Created", doneAt: "Done at",
 };
 
+const OPEN_KEY = "mc.db.tasks.open";
+const DEFAULT_ORDER: DbField[] = ["status", "department", "sprint", "priority", "level", "due", "estMin", "parent", "createdAt", "doneAt"];
+
+/**
+ * The tasks table. `groups` come from the view's Group by (one group when it isn't grouped).
+ * Rows nest project > mission > task; open a row to see its sub-items. `columns` is the ordered
+ * list of columns to show (from the view's Columns menu).
+ */
 export function TaskTable({
   rows,
-  view,
+  groups: given,
+  groupBy = null,
+  nest = true,
+  columns,
+  hidden = [],
   selected,
   setSelected,
+  remember = false,
+  allOpen = false,
 }: {
   rows: DbTask[];
-  view: ViewConfig;
+  groups?: Group<DbTask>[];
+  groupBy?: string | null;
+  nest?: boolean;
+  columns?: string[];
+  hidden?: string[];
   selected: Set<string>;
   setSelected: Dispatch<SetStateAction<Set<string>>>;
+  /** Keep which rows are open between visits (the main table). */
+  remember?: boolean;
+  /** Start with every row open (small tables inside another database). */
+  allOpen?: boolean;
 }) {
-  const { data, lookup } = useDb();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const groups = useMemo(() => groupTasks(rows, view.groupBy, lookup, data.departments, data.sprints), [rows, view.groupBy, lookup, data.departments, data.sprints]);
-  const cols = COLUMNS.filter((c) => !view.hidden.includes(c.field) && !(view.groupBy === c.field));
+  const [openRows, setOpenRows] = useState<Set<string> | "all">(allOpen ? "all" : new Set());
+  useEffect(() => {
+    if (!remember) return;
+    const t = setTimeout(() => {
+      try {
+        const raw = localStorage.getItem(OPEN_KEY);
+        if (raw) setOpenRows(raw === "all" ? "all" : new Set(JSON.parse(raw) as string[]));
+      } catch {}
+    }, 0);
+    return () => clearTimeout(t);
+  }, [remember]);
+  const saveOpen = (next: Set<string> | "all") => {
+    setOpenRows(next);
+    if (remember) localStorage.setItem(OPEN_KEY, next === "all" ? "all" : JSON.stringify([...next]));
+  };
+  const isOpen = (id: string) => openRows === "all" || openRows.has(id);
+  const toggleRow = (id: string) => {
+    const base = openRows === "all" ? new Set(rows.map((r) => r.id)) : new Set(openRows);
+    if (base.has(id)) base.delete(id);
+    else base.add(id);
+    saveOpen(base);
+  };
+
+  const groups = useMemo(() => given ?? [{ key: "all", label: "All", rows }], [given, rows]);
+  const grouped = !!groupBy;
+  const order = (columns ?? DEFAULT_ORDER.filter((k) => !hidden.includes(k))).filter((k): k is DbField => (DEFAULT_ORDER as string[]).includes(k));
+  const cols = order.filter((k) => groupBy !== k).map((field) => COLUMNS.find((c) => c.field === field)!);
   const toggleGroup = (k: string) => setCollapsed((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const allIds = rows.map((r) => r.id);
   const allOn = allIds.length > 0 && allIds.every((id) => selected.has(id));
+  const hasTree = nest && rows.some((r) => r.parentId && allIds.includes(r.parentId));
 
   return (
     <div className="overflow-x-auto rounded-2xl glass scroll-thin">
-      <table className="w-full min-w-[1100px] border-collapse text-[13px]">
+      <table className="w-full min-w-[900px] border-collapse text-[13px]">
         <thead>
           <tr className="border-b border-white/8 text-left text-[11.5px] font-semibold uppercase tracking-wide text-ink-3">
             <th className="w-9 px-2 py-2">
@@ -60,7 +110,17 @@ export function TaskTable({
                 className="accent-primary"
               />
             </th>
-            <th className="min-w-72 px-2 py-2">Name</th>
+            <th className="min-w-80 px-2 py-2">
+              <span className="inline-flex items-center gap-3">
+                Name
+                {hasTree && (
+                  <span className="inline-flex gap-1 normal-case tracking-normal">
+                    <button type="button" onClick={() => saveOpen("all")} className="rounded px-1.5 py-0.5 text-[11px] font-medium text-ink-3 hover:bg-white/8 hover:text-ink">Open all</button>
+                    <button type="button" onClick={() => saveOpen(new Set())} className="rounded px-1.5 py-0.5 text-[11px] font-medium text-ink-3 hover:bg-white/8 hover:text-ink">Close all</button>
+                  </span>
+                )}
+              </span>
+            </th>
             {cols.map((c) => (
               <th key={c.field} className={cx("px-2 py-2", c.width)}>{HEAD[c.field]}</th>
             ))}
@@ -68,25 +128,34 @@ export function TaskTable({
         </thead>
         {groups.map((g) => {
           const open = !collapsed.has(g.key);
-          const list = view.groupBy === "none" && view.nest ? nestTasks(g.tasks) : g.tasks.map((task) => ({ task, depth: 0 }));
-          const est = g.tasks.reduce((a, t) => a + (isDoneStatus(t.status) ? 0 : (t.estMin ?? 0)), 0);
+          const list: TreeRow[] = nest ? buildTree(g.rows, isOpen) : g.rows.map((task) => ({ task, depth: 0, childCount: 0, hue: treeHue(task.parentId ?? task.id) }));
+          const est = g.rows.reduce((a, t) => a + (isDoneStatus(t.status) ? 0 : (t.estMin ?? 0)), 0);
           return (
             <tbody key={g.key}>
-              {view.groupBy !== "none" && (
+              {grouped && (
                 <tr className="border-b border-white/6">
                   <td colSpan={cols.length + 2} className="px-2 pb-1.5 pt-4">
                     <button type="button" onClick={() => toggleGroup(g.key)} className="inline-flex items-center gap-2 text-[13px] font-semibold">
                       {open ? <ChevronDown className="size-3.5 text-ink-3" /> : <ChevronRight className="size-3.5 text-ink-3" />}
                       {isEmptyGroup(g.key) ? <span className="text-ink-3">{g.label}</span> : <Pill label={g.label} color={g.color ?? "gray"} />}
-                      <span className="text-xs font-normal text-ink-3">{g.tasks.length}{est ? ` · ${fmtLength(est)} left` : ""}</span>
+                      <span className="text-xs font-normal text-ink-3">{g.rows.length}{est ? ` · ${fmtLength(est)} left` : ""}</span>
                     </button>
                   </td>
                 </tr>
               )}
-              {open && list.map(({ task, depth }) => (
-                <Row key={`${g.key}-${task.id}`} task={task} depth={depth} cols={cols} selected={selected.has(task.id)} onSelect={(on) => setSelected((s) => { const n = new Set(s); if (on) n.add(task.id); else n.delete(task.id); return n; })} />
+              {open && list.map((n) => (
+                <Row
+                  key={`${g.key}-${n.task.id}`}
+                  node={n}
+                  open={isOpen(n.task.id)}
+                  onToggle={() => toggleRow(n.task.id)}
+                  onOpen={() => !isOpen(n.task.id) && toggleRow(n.task.id)}
+                  cols={cols}
+                  selected={selected.has(n.task.id)}
+                  onSelect={(on) => setSelected((s) => { const x = new Set(s); if (on) x.add(n.task.id); else x.delete(n.task.id); return x; })}
+                />
               ))}
-              {open && <NewRow colSpan={cols.length + 2} defaults={groupDefaults(view.groupBy, g.key)} />}
+              {open && <NewRow colSpan={cols.length + 2} defaults={groupDefaults(groupBy, g.key)} />}
             </tbody>
           );
         })}
@@ -96,7 +165,12 @@ export function TaskTable({
   );
 }
 
-function Row({ task, depth, cols, selected, onSelect }: { task: DbTask; depth: number; cols: { field: DbField; width: string }[]; selected: boolean; onSelect: (on: boolean) => void }) {
+const ring = (hue: number, a = 1) => `hsl(${hue} 85% 65% / ${a})`;
+
+function Row({
+  node, open, onToggle, onOpen, cols, selected, onSelect,
+}: { node: TreeRow; open: boolean; onToggle: () => void; onOpen: () => void; cols: { field: DbField; width: string }[]; selected: boolean; onSelect: (on: boolean) => void }) {
+  const { task, depth, childCount: shownKids, hue } = node;
   const db = useDb();
   const { data, lookup, readOnly } = db;
   const save = (patch: Parameters<typeof db.patchTasks>[0][number]["patch"]) => !readOnly && db.patchTasks([{ id: task.id, patch }]);
@@ -106,7 +180,10 @@ function Row({ task, depth, cols, selected, onSelect }: { task: DbTask; depth: n
   const childCount = useMemo(() => data.tasks.filter((t) => t.parentId === task.id).length, [data.tasks, task.id]);
 
   const deptOptions: Option[] = data.departments.filter((d) => !d.archived || task.departmentIds.includes(d.id)).map((d) => ({ value: d.id, label: d.name, color: d.color }));
-  const sprintOptions: Option[] = data.sprints.map((s) => ({ value: s.id, label: s.name, hint: s.status }));
+  // Sprints run on a timeline: a sprint that has ended takes nothing new.
+  const sprintOptions: Option[] = [...data.sprints]
+    .sort((a, b) => (b.startDate ?? "").localeCompare(a.startDate ?? ""))
+    .map((s) => ({ value: s.id, label: s.name, hint: isClosedSprint(s) ? `${s.status} · ended` : s.status, disabled: isClosedSprint(s) && s.id !== task.sprintId }));
   const parentOptions: Option[] = data.tasks
     .filter((t) => t.id !== task.id && t.level !== "task" && !isDoneStatus(t.status))
     .map((t) => ({ value: t.id, label: t.name, hint: t.level ? LEVEL_LABELS[t.level] : "" }));
@@ -177,8 +254,25 @@ function Row({ task, depth, cols, selected, onSelect }: { task: DbTask; depth: n
           <input type="checkbox" aria-label={`Select ${task.name}`} checked={selected} onChange={(e) => onSelect(e.target.checked)} className="accent-primary opacity-40 group-hover:opacity-100 checked:opacity-100" />
         </td>
         <td className="px-1 py-0.5">
-          <div className="flex items-center gap-1" style={{ paddingLeft: depth * 18 }}>
-            {depth > 0 && <CornerDownRight className="size-3 shrink-0 text-ink-3/60" />}
+          <div className="relative flex items-center gap-1.5" style={{ paddingLeft: depth * 22 }}>
+            {/* A colored guide for each level above: siblings share the color of their parent. */}
+            {depth > 0 && <span aria-hidden className="absolute bottom-[-3px] top-[-3px] w-[2px] rounded-full" style={{ left: depth * 22 - 13, background: ring(hue, 0.55) }} />}
+            {shownKids > 0 ? (
+              <button
+                type="button"
+                onClick={onToggle}
+                aria-expanded={open}
+                aria-label={open ? `Close ${task.name}` : `Open ${task.name} (${shownKids} sub-item${shownKids === 1 ? "" : "s"})`}
+                className="grid size-[18px] shrink-0 place-items-center rounded-full transition-colors hover:bg-white/10"
+                style={{ boxShadow: `inset 0 0 0 2px ${ring(hue)}` }}
+              >
+                {open ? <ChevronDown className="size-3" style={{ color: ring(hue) }} /> : <ChevronRight className="size-3" style={{ color: ring(hue) }} />}
+              </button>
+            ) : (
+              <span aria-hidden className="grid size-[18px] shrink-0 place-items-center">
+                <span className="size-2 rounded-full" style={{ boxShadow: `inset 0 0 0 2px ${ring(hue, 0.85)}` }} />
+              </span>
+            )}
             <button
               type="button"
               role="checkbox"
@@ -187,18 +281,19 @@ function Row({ task, depth, cols, selected, onSelect }: { task: DbTask; depth: n
               disabled={readOnly}
               onClick={() => save({ status: done ? "To Start" : "Done" })}
               className={cx(
-                "grid size-4 shrink-0 place-items-center rounded-full ring-1 transition-colors",
+                "grid size-4 shrink-0 place-items-center rounded-[5px] ring-1 transition-colors",
                 done ? "bg-success text-[#04210f] ring-success" : "ring-white/25 hover:ring-success/70",
               )}
             >
               {done && <Check className="size-3" strokeWidth={3} />}
             </button>
+            <LevelBadge level={task.level} />
             <div className={cx("min-w-0 flex-1", done && "line-through decoration-ink-3")}>
               <EditableText label="Name" value={task.name} onSave={(v) => v && save({ name: v })} className="font-medium" />
             </div>
             {childCount > 0 && <span className="shrink-0 rounded bg-white/6 px-1 text-[10.5px] text-ink-3" title="Sub-items">{childCount}</span>}
             {!readOnly && (
-              <button type="button" aria-label="Add sub-item" title="Add sub-item" onClick={() => setAdding(true)} className="shrink-0 rounded p-1 text-ink-3 opacity-0 hover:bg-white/10 hover:text-ink group-hover:opacity-100">
+              <button type="button" aria-label="Add sub-item" title="Add sub-item" onClick={() => { onOpen(); setAdding(true); }} className="shrink-0 rounded p-1 text-ink-3 opacity-0 hover:bg-white/10 hover:text-ink group-hover:opacity-100">
                 <Plus className="size-3.5" />
               </button>
             )}
@@ -212,7 +307,7 @@ function Row({ task, depth, cols, selected, onSelect }: { task: DbTask; depth: n
         <NewRow
           colSpan={cols.length + 2}
           autoOpen
-          indent={(depth + 1) * 18}
+          indent={(depth + 1) * 22}
           onDone={() => setAdding(false)}
           defaults={{ parentId: task.id, sprintId: task.sprintId, departmentIds: task.departmentIds, level: task.level ? CHILD_LEVEL[task.level] : "task" }}
         />

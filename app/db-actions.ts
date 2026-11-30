@@ -4,8 +4,9 @@ import { updateTag } from "next/cache";
 import { ALL_STATUSES, BOARD_TAG, LEVELS, PRIORITIES } from "@/lib/config";
 import { mcdbOrThrow, NEON_BOARD } from "@/lib/db";
 import {
-  DEFAULT_VIEW,
+  DB_TYPE,
   DEPARTMENT_COLORS,
+  LAYOUTS_FOR,
   SPRINT_STATUSES,
   type DbNewTask,
   type DbTaskPatch,
@@ -99,6 +100,15 @@ function cleanTaskPatch(p: DbTaskPatch): DbTaskPatch {
   return c;
 }
 
+/** Sprints are a timeline: once one has ended, nothing new goes into it. */
+async function refuseClosedSprints(sprintIds: (string | null | undefined)[]) {
+  const wanted = [...new Set(sprintIds.filter((x): x is string => typeof x === "string" && ID.test(x)))];
+  if (!wanted.length) return;
+  const sql = await mcdbOrThrow();
+  const closed = await sql`SELECT name FROM mc_sprints WHERE id = ANY(${wanted}) AND status IN ('Last', 'Past')`;
+  if (closed.length) throw new Error(`${closed[0].name} has ended, so tasks can't be added to it. Put them in the current or a coming sprint.`);
+}
+
 /** Edit tasks. A parent can't become its own descendant. */
 export async function updateDbTasks(changes: { id: string; patch: DbTaskPatch }[]) {
   return run(async () => {
@@ -108,6 +118,7 @@ export async function updateDbTasks(changes: { id: string; patch: DbTaskPatch }[
       return { id: c.id, patch: cleanTaskPatch(c.patch) };
     });
     const sql = await mcdbOrThrow();
+    await refuseClosedSprints(clean.map((c) => c.patch.sprintId));
     for (const c of clean) {
       if (c.patch.parentId) {
         if (c.patch.parentId === c.id) throw new Error("A task can't be its own parent");
@@ -127,6 +138,7 @@ export async function createDbTasks(tasks: DbNewTask[]) {
   return run(async () => {
     if (!Array.isArray(tasks) || tasks.length > 50) throw new Error("Too many new tasks at once");
     const created: { tempId: string; id: string }[] = [];
+    await refuseClosedSprints(tasks.map((t) => t.sprintId));
     const current = await fetchCurrentSprintId();
     for (const t of tasks) {
       if (!ID.test(t.tempId)) throw new Error("Bad temp id");
@@ -230,6 +242,7 @@ export async function moveToSprint(taskIds: string[], sprintId: string | null) {
   return run(async () => {
     const list = ids(taskIds, "ids");
     const target = idOrNull(sprintId, "sprint");
+    await refuseClosedSprints([target]);
     const sql = await mcdbOrThrow();
     await sql`UPDATE mc_tasks SET sprint_id = ${target}, updated_at = now() WHERE id = ANY(${list})`;
   });
@@ -254,7 +267,21 @@ export async function saveDbSprintSettings(patch: Partial<SprintSettings>) {
 function cleanView(v: ViewConfig): ViewConfig {
   const json = JSON.stringify(v ?? {});
   if (json.length > 20000) throw new Error("That view is too big");
-  return { ...DEFAULT_VIEW, ...(JSON.parse(json) as Partial<ViewConfig>) };
+  const c = JSON.parse(json) as ViewConfig;
+  if (!oneOf(Object.keys(DB_TYPE), c.db)) throw new Error("Bad database");
+  if (!LAYOUTS_FOR[DB_TYPE[c.db]].includes(c.layout)) throw new Error("That layout isn't available for this database");
+  return {
+    db: c.db,
+    layout: c.layout,
+    groupBy: typeof c.groupBy === "string" ? c.groupBy : null,
+    boardBy: typeof c.boardBy === "string" ? c.boardBy : null,
+    filters: Array.isArray(c.filters) ? c.filters : [],
+    sorts: Array.isArray(c.sorts) ? c.sorts : [],
+    showDone: Boolean(c.showDone),
+    nest: c.nest !== false,
+    hidden: Array.isArray(c.hidden) ? c.hidden : [],
+    columns: Array.isArray(c.columns) ? c.columns.filter((k) => typeof k === "string").slice(0, 40) : null,
+  };
 }
 
 export async function saveDbView(id: string | null, name: string, config: ViewConfig) {

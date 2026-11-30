@@ -118,7 +118,7 @@ export function Popover({
   );
 }
 
-export type Option = { value: string; label: string; color?: string; hint?: string; depth?: number };
+export type Option = { value: string; label: string; color?: string; hint?: string; depth?: number; disabled?: boolean };
 
 /** Pick one or several options, with search. `multi` keeps the menu open while picking. */
 export function OptionPicker({
@@ -172,8 +172,9 @@ export function OptionPicker({
         <button
           key={o.value}
           type="button"
+          disabled={o.disabled}
           onClick={() => toggle(o.value)}
-          className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] hover:bg-white/8"
+          className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] hover:bg-white/8 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
           style={o.depth ? { paddingLeft: 8 + o.depth * 14 } : undefined}
         >
           <span className="min-w-0 flex-1 truncate">

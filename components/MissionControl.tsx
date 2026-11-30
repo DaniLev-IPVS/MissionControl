@@ -2,19 +2,21 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
+  CalendarClock,
   CheckCheck,
   Layers,
   ListTodo,
   Flame,
   History,
   Mic,
+  PanelRightClose,
+  PanelRightOpen,
   Plus,
   Radio,
   Search,
   Sunrise,
   Sunset,
   Waves,
-  Zap,
 } from "lucide-react";
 import { LEVELS, LEVEL_LABELS, TODAY_TARGET, isDoneStatus, type Level } from "@/lib/config";
 import { dayIsOn } from "@/lib/days";
@@ -28,16 +30,18 @@ import { useScreenCommands } from "@/lib/screenRunner";
 import type { ScreenView } from "@/lib/screen-types";
 import { CalendarView } from "./CalendarView";
 import { CompanyView } from "./CompanyView";
-import { DatabaseView } from "./db/DatabaseView";
+import { DatabaseView, type Jump, type Navigate } from "./db/DatabaseView";
+import type { DbKind } from "@/lib/db-types";
 import { DaysView } from "./DaysView";
 import { DayWatch } from "./DayWatch";
 import { DetailsDrawer } from "./DetailsDrawer";
 import { IdleBoard } from "./IdleBoard";
 import { LiveButton, LiveDock } from "./LiveVoice";
 import { AddSheet, FilterSheet, MoreView, PhoneFilterRow, PhoneFocus, PhoneTopBar, TabBar, useIsPhone } from "./Mobile";
-import { NotificationList, NotificationRail, PHONE_TOAST_MS, ReminderToasts } from "./Notifications";
+import { NotificationList, NotificationPanel, PHONE_TOAST_MS, ReminderToasts } from "./Notifications";
 import { PlanView } from "./PlanView";
-import { ProfileButton, ProfileSheet } from "./ProfileSheet";
+import { ProfileSheet } from "./ProfileSheet";
+import { Sidebar, VIEW_META, type NavView } from "./Sidebar";
 import { PopupBar } from "./PopupBar";
 import { SignOutDialog } from "./SignOutDialog";
 import { TimelineView } from "./TimelineView";
@@ -53,8 +57,14 @@ type TypeFilter = "all" | "signal" | "noise";
 type SortKey = "flow" | "priority" | "due" | "level";
 // "more" is the phone's More tab (Days, Tokens, Company, Worries, the day and log out).
 // "knowhow": today's tasks split by the yellow check, what you know how to do and what you don't.
-type View = "focus" | "plan" | "calendar" | "database" | "timeline" | "knowhow" | "days" | "tokens" | "company" | "worries" | "more";
-const VIEWS: View[] = ["focus", "plan", "calendar", "database", "timeline", "knowhow", "days", "tokens", "company", "worries", "more"];
+type View =
+  | "focus" | "plan" | "knowhow" | "worries"
+  | "tasks" | "departments" | "sprints" | "blocks"
+  | "calendar" | "timeline" | "days" | "tokens" | "company" | "more";
+const VIEWS: View[] = ["focus", "plan", "knowhow", "worries", "tasks", "departments", "sprints", "blocks", "calendar", "timeline", "days", "tokens", "company", "more"];
+const DB_VIEWS: DbKind[] = ["tasks", "departments", "sprints", "blocks"];
+const isDbView = (v: View): v is DbKind => (DB_VIEWS as string[]).includes(v);
+const DOCK_KEY = "mc.calendar.docked";
 
 const PRIORITY_RANK: Record<string, number> = { P0: 0, P1: 1, P2: 2 };
 const LEVEL_RANK: Record<string, number> = { project: 0, mission: 1, task: 2 };
@@ -80,6 +90,18 @@ export default function MissionControl() {
   const [signingOut, setSigningOut] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  // The calendar can sit in a panel on the right, beside whatever view is open (desktop).
+  const [calendarDocked, setCalendarDockedState] = useState(false);
+  const setCalendarDocked = useCallback((on: boolean) => {
+    setCalendarDockedState(on);
+    localStorage.setItem(DOCK_KEY, on ? "1" : "0");
+  }, []);
+  useEffect(() => {
+    const t = setTimeout(() => setCalendarDockedState(localStorage.getItem(DOCK_KEY) === "1"), 0);
+    return () => clearTimeout(t);
+  }, []);
+  // One database opening another with a filter (a department's tasks, a sprint's tasks).
+  const [dbJump, setDbJump] = useState<Jump | null>(null);
   // Phone layout: the + sheet and the filter sheet, and the search field under the top bar.
   const phone = useIsPhone();
   const [sheet, setSheet] = useState<null | "add" | "filters">(null);
@@ -99,7 +121,11 @@ export default function MissionControl() {
     const v = q.get("view") as View | null;
     if (!v || !VIEWS.includes(v)) return;
     const t = setTimeout(() => {
-      setView(v);
+      // On a wide screen the calendar opens in its side panel, next to the view you were on.
+      if (v === "calendar" && window.innerWidth >= 1024) {
+        setCalendarDockedState(true);
+        localStorage.setItem(DOCK_KEY, "1");
+      } else setView(v);
       window.history.replaceState(null, "", window.location.pathname);
     }, 0);
     return () => clearTimeout(t);
@@ -148,7 +174,9 @@ export default function MissionControl() {
       screen: {
         view: () => viewRef.current as ScreenView,
         setView: (v) => {
-          setView(v);
+          // "database" opens the Tasks database; on a wide screen "calendar" opens its side panel.
+          if (v === "calendar" && window.innerWidth >= 1024) setCalendarDocked(true);
+          else setView(v === "database" ? "tasks" : v);
           setPlanning(false);
           setSheet(null);
         },
@@ -176,7 +204,7 @@ export default function MissionControl() {
       },
       closeDetails: () => setDetailsId(null),
     }),
-    [viewRef],
+    [viewRef, setCalendarDocked],
   );
   const live = useLive(ctx, screen);
   const ctxRef = useLatest(ctx);
@@ -314,6 +342,12 @@ export default function MissionControl() {
     setView("plan");
   };
   const listView = view === "focus" || view === "plan" || view === "timeline" || view === "knowhow";
+  const navigate: Navigate = (kind, filter) => {
+    setView(kind);
+    setDbJump({ kind, filter, at: Date.now() });
+    window.scrollTo({ top: 0 });
+  };
+  const docked = calendarDocked && !phone;
   const phoneView = (v: View) => {
     setView(v);
     if (v !== "plan") setPlanning(false);
@@ -327,7 +361,23 @@ export default function MissionControl() {
       {/* Left rail (notification bell) and its panel are part of the layout: the board makes room. */}
       {/* On a phone the bell moves into the top bar and opens as a drop-down instead. */}
       <div className="flex min-h-dvh">
-      {!phone && <NotificationRail {...reminders} open={notesOpen} setOpen={setNotesOpen} />}
+      {!phone && (
+        <>
+          <Sidebar
+            view={view}
+            onView={(v) => {
+              setView(v);
+              if (v !== "plan") setPlanning(false);
+              window.scrollTo({ top: 0 });
+            }}
+            badges={{ focus: { count: signalCount, tone: "signal" } }}
+            notifications={{ count: reminders.due.length, open: notesOpen, setOpen: setNotesOpen }}
+            onProfile={() => setProfileOpen(true)}
+            compact={calendarDocked}
+          />
+          <NotificationPanel {...reminders} open={notesOpen} setOpen={setNotesOpen} />
+        </>
+      )}
       <main
         className={cx(
           "mx-auto w-full min-w-0 max-w-[1440px] flex-1 px-4",
@@ -376,34 +426,45 @@ export default function MissionControl() {
             )}
           </>
         ) : (
-        <header className="flex flex-wrap items-center gap-x-5 gap-y-3">
-          <div className="mr-auto">
-            <h1 className="flex items-center gap-2.5 text-xl font-bold tracking-tight">
-              <span className="grid size-8 place-items-center rounded-xl bg-primary shadow-[0_6px_24px_-4px_rgb(24_86_255/0.8)]">
-                <Zap className="size-4 text-white" />
-              </span>
-              Mission Control
-            </h1>
-            <p className="mt-1 text-sm text-ink-3">
-              {new Date(`${today}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
-              {board!.doneToday.length > 0 && (
-                <span className="ml-2 text-success">· {board!.doneToday.length} done today</span>
-              )}
-            </p>
-          </div>
+        <header className="flex flex-wrap items-center gap-x-4 gap-y-3">
+          <PageTitle
+            view={view as NavView}
+            sub={
+              view === "focus" ? (
+                <>
+                  {new Date(`${today}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
+                  {board!.doneToday.length > 0 && <span className="ml-2 text-success">· {board!.doneToday.length} done today</span>}
+                </>
+              ) : undefined
+            }
+          />
 
           <SignalMeter signal={signalCount} noise={noiseCount} />
 
           <div
-            className="flex items-center gap-2 rounded-full px-3 py-2 text-xs font-medium text-ink-3 glass-chip"
+            className="flex h-11 items-center gap-2 rounded-full px-3 text-xs font-medium text-ink-3 glass-chip"
             aria-live="polite"
-            title={error ?? undefined}
+            title={error ?? `Sync: ${syncLabel}`}
           >
             <span className={cx("size-2 rounded-full", syncDot)} />
-            {syncLabel}
+            <span className="max-xl:sr-only">{syncLabel}</span>
           </div>
 
           <DayButton on={dayOn} onSignIn={startDay} onSignOut={() => setSigningOut(true)} />
+
+          <button
+            type="button"
+            onClick={() => setCalendarDocked(!calendarDocked)}
+            aria-pressed={calendarDocked}
+            title={calendarDocked ? "Close the calendar panel" : "Open the calendar beside this view"}
+            className={cx(
+              "inline-flex h-11 items-center gap-2 rounded-full px-4 text-sm font-semibold transition-colors",
+              calendarDocked ? "bg-primary/25 text-primary-hi ring-1 ring-primary/50" : "text-ink-2 glass-chip hover:text-ink",
+            )}
+          >
+            {calendarDocked ? <PanelRightClose className="size-4" /> : <PanelRightOpen className="size-4" />}
+            <span className="max-xl:sr-only">Calendar</span>
+          </button>
 
           <div className="flex gap-2">
             <LiveButton live={live} />
@@ -422,7 +483,6 @@ export default function MissionControl() {
             >
               <Plus className="size-4" /> Add task
             </button>
-            <ProfileButton onOpen={() => setProfileOpen(true)} />
           </div>
         </header>
         )}
@@ -446,34 +506,10 @@ export default function MissionControl() {
             <Sunrise className="size-3.5 shrink-0" /> Starting your day: pick from the recommendations, then Start my day
           </p>
         )}
-        {!phone && (
-        <nav aria-label="Views" className="flex flex-wrap items-center gap-2 [&>[role=radiogroup]]:max-w-full [&>[role=radiogroup]]:overflow-x-auto [&>[role=radiogroup]]:[scrollbar-width:none] [&>[role=radiogroup]>*]:shrink-0">
-          <Segmented
-            label="View"
-            value={view}
-            onChange={(v) => {
-              setView(v);
-              if (v !== "plan") setPlanning(false);
-            }}
-            options={[
-              { value: "focus", label: "Focus" },
-              { value: "plan", label: "Plan" },
-              { value: "calendar", label: "Calendar" },
-              { value: "database", label: "Database" },
-              { value: "timeline", label: "Timeline" },
-              { value: "knowhow", label: "Know-how" },
-              { value: "days", label: "Days" },
-              { value: "tokens", label: "Tokens" },
-              { value: "company", label: "Company" },
-              { value: "worries", label: "Worries" },
-            ]}
-          />
-          {planning && view === "plan" && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/20 px-3 py-1.5 text-xs font-semibold text-primary-hi">
-              <Sunrise className="size-3.5" /> Starting your day: pick from the recommendations, then Start my day
-            </span>
-          )}
-        </nav>
+        {!phone && planning && view === "plan" && (
+          <p className="inline-flex items-center gap-1.5 rounded-full bg-primary/20 px-3 py-1.5 text-xs font-semibold text-primary-hi">
+            <Sunrise className="size-3.5" /> Starting your day: pick from the recommendations, then Start my day
+          </p>
         )}
 
         {/* ---- Filters (on a phone: Signal/Noise and a button that opens the rest in a sheet) ---- */}
@@ -601,7 +637,9 @@ export default function MissionControl() {
         )}
         {view === "timeline" && <TimelineView inDept={inDept} hideDone={hideDone} level={level} query={query} />}
         {view === "calendar" && <CalendarView />}
-        {view === "database" && <DatabaseView />}
+        {isDbView(view) && (
+          <DatabaseView kind={view} calendarDocked={docked} onDockCalendar={() => setCalendarDocked(true)} jump={dbJump} navigate={navigate} />
+        )}
         {view === "days" && <DaysView />}
         {view === "tokens" && <TokensView />}
         {view === "company" && <CompanyView />}
@@ -819,6 +857,23 @@ export default function MissionControl() {
         </>
         )}
       </main>
+      {docked && (
+        <aside aria-label="Calendar" className="sticky top-0 h-dvh w-[min(42vw,560px)] shrink-0 overflow-y-auto border-l border-white/8 bg-black/25 px-4 pb-10 pt-5 scroll-thin lg:pt-8">
+          <div className="mb-3 flex items-center gap-2">
+            <CalendarClock className="size-4 text-primary-hi" />
+            <h2 className="text-sm font-bold uppercase tracking-[0.12em] text-ink-2">Calendar</h2>
+            <button
+              type="button"
+              onClick={() => setCalendarDocked(false)}
+              aria-label="Close the calendar panel"
+              className="ml-auto grid size-8 place-items-center rounded-full text-ink-3 hover:bg-white/10 hover:text-ink"
+            >
+              <PanelRightClose className="size-4" />
+            </button>
+          </div>
+          <CalendarView docked />
+        </aside>
+      )}
       </div>
 
       {/* ---- Overlays ---- */}
@@ -905,6 +960,22 @@ export default function MissionControl() {
 }
 
 // ---- Pieces ------------------------------------------------------------------------------
+/** The page's name and what it's for, so every view says where you are. */
+function PageTitle({ view, sub }: { view: NavView; sub?: ReactNode }) {
+  const m = VIEW_META[view] ?? VIEW_META.focus;
+  return (
+    <div className="mr-auto flex min-w-0 items-center gap-3">
+      <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-white/[0.07] text-primary-hi ring-1 ring-white/10">
+        <m.icon className="size-5" />
+      </span>
+      <div className="min-w-0">
+        <h1 className="text-xl font-bold leading-tight tracking-tight">{m.label}</h1>
+        <p className="truncate text-sm text-ink-3">{sub ?? m.hint}</p>
+      </div>
+    </div>
+  );
+}
+
 function SignalMeter({ signal, noise }: { signal: number; noise: number }) {
   const total = signal + noise || 1;
   const pct = Math.round((signal / total) * 100);

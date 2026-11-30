@@ -259,19 +259,6 @@ export function NotificationList({ due, dismiss, dueAt }: Props) {
 }
 
 export function NotificationRail({ due, dismiss, dueAt, open, setOpen }: Props & { open: boolean; setOpen: (open: boolean) => void }) {
-  const panel = useRef<HTMLElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    panel.current?.focus({ preventScroll: true });
-    const esc = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement;
-      if (e.key === "Escape" && !el.closest("[role=dialog], [role=menu]")) setOpen(false);
-    };
-    document.addEventListener("keydown", esc);
-    return () => document.removeEventListener("keydown", esc);
-  }, [open, setOpen]);
-
   const count = due.length;
 
   return (
@@ -298,7 +285,28 @@ export function NotificationRail({ due, dismiss, dueAt, open, setOpen }: Props &
         )}
       </button>
       </nav>
+      <NotificationPanel due={due} dismiss={dismiss} dueAt={dueAt} open={open} setOpen={setOpen} />
+    </>
+  );
+}
 
+/** The notifications list as a side panel next to the navigation (desktop). */
+export function NotificationPanel({ due, dismiss, dueAt, open, setOpen }: Props & { open: boolean; setOpen: (open: boolean) => void }) {
+  const panel = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    panel.current?.focus({ preventScroll: true });
+    const esc = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (e.key === "Escape" && !el.closest("[role=dialog], [role=menu]")) setOpen(false);
+    };
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, [open, setOpen]);
+
+  return (
+    <>
       {open && (
         <aside
           ref={panel}

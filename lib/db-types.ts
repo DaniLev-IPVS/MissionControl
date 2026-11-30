@@ -57,36 +57,25 @@ export type SprintSettings = {
 };
 export const DEFAULT_SPRINT_SETTINGS: SprintSettings = { lengthDays: 14, carryOver: true, assignByDue: true };
 
-// ---- Views: grouping, filters and sorts --------------------------------------------------
+// ---- Databases and their views ------------------------------------------------------------
+//
+// Two kinds of database:
+//   collection  Tasks, Departments: items you add, finish and remove.
+//   timeline    Sprints, Blocks: periods of time back to back. One runs now, the next waits,
+//               the past is closed (nothing new goes into a period that has ended).
 
-export type DbField =
-  | "name"
-  | "status"
-  | "priority"
-  | "level"
-  | "department"
-  | "sprint"
-  | "parent"
-  | "due"
-  | "estMin"
-  | "createdAt"
-  | "doneAt";
+export type DbKind = "tasks" | "departments" | "sprints" | "blocks";
+export type DbType = "collection" | "timeline";
+export const DB_TYPE: Record<DbKind, DbType> = { tasks: "collection", departments: "collection", sprints: "timeline", blocks: "timeline" };
 
-export const FIELD_LABELS: Record<DbField, string> = {
-  name: "Name",
-  status: "Status",
-  priority: "Priority",
-  level: "Level",
-  department: "Department",
-  sprint: "Sprint",
-  parent: "Parent",
-  due: "Due",
-  estMin: "Length",
-  createdAt: "Created",
-  doneAt: "Done at",
+export type Layout = "table" | "list" | "board" | "calendar" | "timeline" | "now";
+export const LAYOUTS_FOR: Record<DbType, Layout[]> = {
+  collection: ["table", "list", "board", "calendar", "timeline"],
+  timeline: ["now", "timeline", "table", "calendar"],
 };
-
-export type GroupField = "none" | "status" | "priority" | "level" | "department" | "sprint" | "parent";
+export const LAYOUT_LABELS: Record<Layout, string> = {
+  table: "Table", list: "To-do list", board: "Board", calendar: "Calendar", timeline: "Timeline", now: "Now",
+};
 
 export type FilterOp =
   | "is" // any of the values
@@ -97,34 +86,41 @@ export type FilterOp =
   | "before" // dates (YYYY-MM-DD) and numbers
   | "after";
 
-export type Filter = { id: string; field: DbField; op: FilterOp; values: string[] };
-export type Sort = { field: DbField; dir: "asc" | "desc" };
+/** `field` is a column key of the database the view belongs to. */
+export type Filter = { id: string; field: string; op: FilterOp; values: string[] };
+export type Sort = { field: string; dir: "asc" | "desc" };
 
 export type ViewConfig = {
-  layout: "table" | "board";
-  groupBy: GroupField;
-  /** Board layout: which field makes the columns. */
-  boardBy: Exclude<GroupField, "none" | "parent">;
+  db: DbKind;
+  layout: Layout;
+  /** Table and list: group rows by this column (null = no grouping). */
+  groupBy: string | null;
+  /** Board: the column whose values make the board's columns. */
+  boardBy: string | null;
   filters: Filter[];
   sorts: Sort[];
+  /** Show finished tasks / archived departments / past periods. */
   showDone: boolean;
-  /** Indent sub-items under their parent when the table isn't grouped. */
+  /** Tasks table: indent sub-items under their parent when not grouped. */
   nest: boolean;
-  hidden: DbField[];
-};
-
-export const DEFAULT_VIEW: ViewConfig = {
-  layout: "table",
-  groupBy: "department",
-  boardBy: "status",
-  filters: [],
-  sorts: [{ field: "due", dir: "asc" }],
-  showDone: false,
-  nest: true,
-  hidden: ["createdAt", "doneAt"],
+  hidden: string[];
+  /** Table: the columns to show, in order (null = every column but the hidden ones). */
+  columns?: string[] | null;
 };
 
 export type SavedView = { id: string; name: string; config: ViewConfig; position: number };
+
+export type DbBlock = {
+  id: string;
+  label: string;
+  start: string; // ISO
+  end: string; // ISO
+  departmentIds: string[];
+  taskIds: string[];
+  knowHowOnly: boolean;
+  /** Tasks the planner put inside the block. */
+  slots: { taskId: string; start: string; end: string }[];
+};
 
 export type DbData = {
   enabled: boolean; // the board runs on Neon
@@ -132,11 +128,15 @@ export type DbData = {
   tasks: DbTask[];
   departments: DbDepartment[];
   sprints: DbSprint[];
+  blocks: DbBlock[];
   views: SavedView[];
   sprintLog: SprintLogEntry[];
   sprintSettings: SprintSettings;
   lastImport: { at: string; counts: Record<string, number> } | null;
 };
+
+/** A sprint that has ended takes no new tasks. */
+export const isClosedSprint = (s: Pick<DbSprint, "status">) => s.status === "Last" || s.status === "Past";
 
 /** Patch for one task from the Database view. Relations are replaced as a whole. */
 export type DbTaskPatch = Partial<{

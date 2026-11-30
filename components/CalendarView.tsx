@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Check,
   CalendarDays,
   CalendarPlus,
   ChevronLeft,
@@ -125,7 +126,30 @@ type Note = { text: string; tone: "ok" | "error" };
 
 // ---- The view -------------------------------------------------------------------------------------------
 
-export function CalendarView() {
+/** One numbered first step on the empty calendar. */
+function Step({
+  n, done, title, text, action,
+}: { n: number; done: boolean; title: string; text: string; action?: { label: string; onClick?: () => void; href?: string; primary?: boolean } }) {
+  const cls = cx(
+    "mt-3 inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-semibold",
+    action?.primary ? "bg-primary text-white hover:bg-primary/90" : "text-ink-2 glass-chip hover:text-ink",
+  );
+  return (
+    <div className={cx("flex flex-col rounded-[22px] p-4 glass", done && "opacity-70")}>
+      <div className="flex items-center gap-2.5">
+        <span className={cx("grid size-7 shrink-0 place-items-center rounded-full text-xs font-bold", done ? "bg-success/20 text-success" : "bg-white/10 text-ink-2")}>
+          {done ? <Check className="size-3.5" strokeWidth={3} /> : n}
+        </span>
+        <h3 className="text-sm font-semibold">{title}</h3>
+      </div>
+      <p className="mt-2 flex-1 text-[13px] text-ink-3">{text}</p>
+      {action && (action.href ? <a href={action.href} className={cls}>{action.label}</a> : <button type="button" onClick={action.onClick} className={cls}>{action.label}</button>)}
+    </div>
+  );
+}
+
+/** `docked`: shown in the side panel next to a database, so one day at a time on an hour grid. */
+export function CalendarView({ docked = false }: { docked?: boolean } = {}) {
   const { board, today, taskById, openDetails } = useMC();
   const [start, setStart] = useState(() => mondayOf(today));
   const [data, setData] = useState<WeekData | null>(null);
@@ -323,8 +347,79 @@ export function CalendarView() {
         </div>
       )}
 
+      {/* ---- First steps, until the first plan lands */}
+      {data.database && !data.lastPlanAt && data.slots.length === 0 && (
+        <section aria-label="Get started" className={cx("grid gap-3", !docked && "md:grid-cols-3")}>
+          <Step
+            n={1}
+            done={data.noLength.length === 0}
+            title="Give tasks a length"
+            text={data.noLength.length ? `${data.noLength.length} open task${data.noLength.length === 1 ? " has" : "s have"} no length, so they can't be planned.` : "Every open task has a length."}
+            action={data.noLength.length > 0 ? { label: "Fill with AI", onClick: () => setDialog({ kind: "estimate" }) } : undefined}
+          />
+          <Step
+            n={2}
+            done={g.connected}
+            title="Connect Google Calendar"
+            text={g.connected ? "Your busy times are read, and the plan goes into a “Mission Control” calendar." : "Optional: plans around your meetings and puts the plan in your calendar."}
+            action={g.connected ? undefined : g.configured ? { label: "Connect", href: "/api/google/connect" } : { label: "How to set up", onClick: () => setDialog({ kind: "setup" }) }}
+          />
+          <Step
+            n={3}
+            done={false}
+            title="Plan your week"
+            text="Fills your working hours, most urgent first. Add a block to keep time for one kind of work."
+            action={{ label: busy === "plan" ? "Planning…" : "Plan my calendar", onClick: () => act("plan", runSchedule), primary: true }}
+          />
+        </section>
+      )}
+
       {/* ---- Week grid (640px and up) */}
-      <section className="hidden overflow-hidden rounded-[26px] glass sm:block" aria-label="Week">
+      {docked && (
+        <section className="space-y-3" aria-label="Day">
+          <div className="scroll-thin -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1" role="tablist" aria-label="Day">
+            {days.map((d) => (
+              <button
+                key={d}
+                role="tab"
+                aria-selected={d === shownDay}
+                onClick={() => setPhoneDay(d)}
+                className={cx("flex min-w-11 flex-1 flex-col items-center rounded-2xl px-2 py-1.5 text-xs", d === shownDay ? "bg-white/14 text-ink" : "text-ink-3 glass-chip")}
+              >
+                <span className="text-[10px] font-semibold uppercase">{fmtDayLabel(d, { weekday: "short" })}</span>
+                <span className={cx("text-sm font-semibold", d === today && "text-primary-hi")}>{Number(d.slice(8))}</span>
+              </button>
+            ))}
+          </div>
+          <div className="overflow-hidden rounded-[22px] glass">
+            <div ref={scroller} className="scroll-thin relative max-h-[calc(100dvh-20rem)] overflow-y-auto">
+              <div className="grid grid-cols-[3.25rem_minmax(0,1fr)]" style={{ height: 24 * HOUR_PX }}>
+                <div className="relative">
+                  {Array.from({ length: 24 }, (_, h) => (
+                    <span key={h} className="absolute right-2 -translate-y-1/2 font-mono text-[10px] text-ink-3" style={{ top: h * HOUR_PX }}>
+                      {h === 0 ? "" : fmtTime(zonedInstant(shownDay, `${String(h).padStart(2, "0")}:00`, tz), tz).replace(":00", "")}
+                    </span>
+                  ))}
+                </div>
+                <DayColumn
+                  day={shownDay}
+                  data={data}
+                  tz={tz}
+                  now={now}
+                  deptOf={deptOf}
+                  blockLabel={blockLabel}
+                  busyAction={busy}
+                  onBlock={(b) => setDialog({ kind: "block", block: b, day: shownDay })}
+                  onSlot={(sl) => setDialog({ kind: "slot", slot: sl })}
+                  onPin={(sl) => act(`pin-${sl.id}`, () => pinSlot(sl.id, !sl.pinned), () => (sl.pinned ? "Unpinned: the planner may move it again." : "Pinned where it is."))}
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      <section className={cx("hidden overflow-hidden rounded-[26px] glass", !docked && "sm:block")} aria-label="Week">
         <div className="grid grid-cols-[3.25rem_repeat(7,minmax(0,1fr))] border-b border-white/8">
           <div />
           {days.map((d) => {
@@ -339,7 +434,7 @@ export function CalendarView() {
             );
           })}
         </div>
-        <div ref={scroller} className="scroll-thin relative max-h-[min(70dvh,720px)] overflow-y-auto">
+        <div ref={docked ? undefined : scroller} className="scroll-thin relative max-h-[min(70dvh,720px)] overflow-y-auto">
           <div className="grid grid-cols-[3.25rem_repeat(7,minmax(0,1fr))]" style={{ height: 24 * HOUR_PX }}>
             <div className="relative">
               {Array.from({ length: 24 }, (_, h) => (
@@ -368,7 +463,7 @@ export function CalendarView() {
       </section>
 
       {/* ---- Day by day (phones) */}
-      <section className="space-y-3 sm:hidden" aria-label="Day by day">
+      <section className={cx("space-y-3 sm:hidden", docked && "hidden")} aria-label="Day by day">
         <div className="scroll-thin -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1" role="tablist" aria-label="Day">
           {days.map((d) => (
             <button

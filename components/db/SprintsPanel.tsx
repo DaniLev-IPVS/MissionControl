@@ -4,7 +4,8 @@ import { useMemo, useState } from "react";
 import { ArrowUpRight, ChevronDown, ChevronRight, History, Plus, RefreshCw, Settings2, Trash2 } from "lucide-react";
 import { createDbSprint, deleteDbSprint, rolloverNow, saveDbSprintSettings, updateDbSprint } from "@/app/db-actions";
 import { isDoneStatus } from "@/lib/config";
-import { DEFAULT_VIEW, SPRINT_STATUSES, type DbSprint, type DbTask, type ViewConfig } from "@/lib/db-types";
+import { SPRINT_STATUSES, type DbSprint, type DbTask } from "@/lib/db-types";
+import { columnOf, groupRows } from "./schema";
 import { cx, Switch } from "../ui";
 import { EditableText, Pill, PickerCell, Popover } from "./cells";
 import { useDb } from "./DatabaseView";
@@ -29,7 +30,8 @@ function workdaysLeft(end: string | null, today: string) {
   return n;
 }
 
-export function SprintsPanel() {
+/** The Sprints database's "Now" tab: the running sprint, what's next, and what the automation did. */
+export function SprintNow() {
   const { data, act, readOnly, flash } = useDb();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -44,7 +46,6 @@ export function SprintsPanel() {
   const sorted = [...data.sprints].sort((a, b) => sprintRank(a) - sprintRank(b) || (a.status === "Past" ? (b.startDate ?? "").localeCompare(a.startDate ?? "") : (a.startDate ?? "").localeCompare(b.startDate ?? "")));
   const current = sorted.filter((s) => s.status === "Current");
   const ahead = sorted.filter((s) => s.status === "Next" || s.status === "Future");
-  const behind = sorted.filter((s) => s.status === "Last" || s.status === "Past");
   const s = data.sprintSettings;
 
   return (
@@ -127,13 +128,6 @@ export function SprintsPanel() {
           <div className="grid gap-3 lg:grid-cols-2">{ahead.map((sp) => <SprintCard key={sp.id} sprint={sp} tasks={bySprint.get(sp.id) ?? []} today={today} />)}</div>
         </section>
       )}
-      {behind.length > 0 && (
-        <section className="space-y-2">
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-3">Behind</h3>
-          <div className="grid gap-3 lg:grid-cols-2">{behind.map((sp) => <SprintCard key={sp.id} sprint={sp} tasks={bySprint.get(sp.id) ?? []} today={today} />)}</div>
-        </section>
-      )}
-
       {data.sprintLog.length > 0 && (
         <section className="rounded-2xl p-4 glass">
           <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-ink-3"><History className="size-3.5" /> What the automation did</h3>
@@ -154,8 +148,8 @@ function addDays(day: string, n: number) {
   return d.toISOString().slice(0, 10);
 }
 
-function SprintCard({ sprint, tasks, today, big = false }: { sprint: DbSprint; tasks: DbTask[]; today: string; big?: boolean }) {
-  const { act, readOnly, openTasks } = useDb();
+export function SprintCard({ sprint, tasks, today, big = false }: { sprint: DbSprint; tasks: DbTask[]; today: string; big?: boolean }) {
+  const { act, readOnly, openTasks, ctx } = useDb();
   const [open, setOpen] = useState(big);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const done = tasks.filter((t) => isDoneStatus(t.status)).length;
@@ -163,13 +157,13 @@ function SprintCard({ sprint, tasks, today, big = false }: { sprint: DbSprint; t
   const left = tasks.reduce((a, t) => a + (isDoneStatus(t.status) ? 0 : (t.estMin ?? 0)), 0);
   const noLength = tasks.filter((t) => !isDoneStatus(t.status) && t.estMin === null).length;
   const days = sprint.status === "Current" ? workdaysLeft(sprint.endDate, today) : 0;
-  const view: ViewConfig = { ...DEFAULT_VIEW, groupBy: "status", showDone: true, hidden: ["sprint", "createdAt", "doneAt", "parent"] };
+  const groups = groupRows(tasks, columnOf("tasks", "status"), ctx);
   const save = (patch: Parameters<typeof updateDbSprint>[1]) => act(updateDbSprint(sprint.id, patch));
 
   return (
     <article className={cx("rounded-2xl glass", big ? "p-4" : "p-3")}>
       <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 basis-full sm:basis-0 sm:flex-1">
           <div className="flex items-center gap-2">
             <button type="button" aria-label={open ? "Hide tasks" : "Show tasks"} onClick={() => setOpen((o) => !o)} className="rounded p-0.5 text-ink-3 hover:bg-white/8">
               {open ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
@@ -196,7 +190,7 @@ function SprintCard({ sprint, tasks, today, big = false }: { sprint: DbSprint; t
             </div>
           )}
         </div>
-        <div className="flex items-center gap-4 text-xs">
+        <div className="flex flex-wrap items-center gap-4 pl-7 text-xs sm:pl-0">
           <Stat label="Tasks" value={`${done}/${tasks.length}`} />
           <Stat label="Work left" value={fmtLength(left) || "–"} hint={noLength ? `${noLength} without a length` : undefined} />
           {sprint.status === "Current" && days > 0 && left > 0 && (
@@ -223,7 +217,7 @@ function SprintCard({ sprint, tasks, today, big = false }: { sprint: DbSprint; t
       {open && (
         <div className="mt-3">
           {tasks.length ? (
-            <TaskTable rows={tasks} view={view} selected={selected} setSelected={setSelected} />
+            <TaskTable rows={tasks} groups={groups} groupBy="status" hidden={["sprint", "createdAt", "doneAt", "parent", "level"]} selected={selected} setSelected={setSelected} allOpen />
           ) : (
             <p className="text-[13px] text-ink-3">No tasks in this sprint yet. Pick a sprint in a task&apos;s Sprint column, or select tasks in the Tasks tab and use Sprint.</p>
           )}

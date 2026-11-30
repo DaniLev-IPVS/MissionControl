@@ -9,6 +9,7 @@ import {
   Ban,
   Bell,
   Bot,
+  Boxes,
   Building2,
   CalendarClock,
   CalendarDays,
@@ -39,6 +40,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Table2,
+  Timer,
   Sunrise,
   Sunset,
   Undo2,
@@ -103,8 +105,10 @@ export function useIsPhone() {
   );
 }
 
-export type PhoneView = "focus" | "plan" | "timeline" | "more" | "knowhow" | "days" | "tokens" | "company" | "worries" | "calendar" | "database";
-const MORE_VIEWS: PhoneView[] = ["more", "knowhow", "days", "tokens", "company", "worries", "calendar", "database"];
+export type PhoneView =
+  | "focus" | "plan" | "timeline" | "more" | "knowhow" | "days" | "tokens" | "company" | "worries" | "calendar"
+  | "tasks" | "departments" | "sprints" | "blocks";
+const MORE_VIEWS: PhoneView[] = ["more", "knowhow", "days", "tokens", "company", "worries", "calendar", "tasks", "departments", "sprints", "blocks"];
 const VIEW_TITLES: Record<PhoneView, string> = {
   focus: "Focus",
   plan: "Plan",
@@ -116,7 +120,10 @@ const VIEW_TITLES: Record<PhoneView, string> = {
   company: "Company",
   worries: "Worries",
   calendar: "Calendar",
-  database: "Database",
+  tasks: "Tasks",
+  departments: "Departments",
+  sprints: "Sprints",
+  blocks: "Blocks",
 };
 
 // ---- Sheet ---------------------------------------------------------------------------------
@@ -1416,7 +1423,10 @@ export function MoreView({
 
       <div className="grid grid-cols-2 gap-2.5">
         {tile("calendar", "Calendar", "Your week, planned", <CalendarClock className="size-[17px]" />, "bg-warning/16 text-warning")}
-        {tile("database", "Database", "Tasks, departments, sprints", <Table2 className="size-[17px]" />, "bg-level-mission/18 text-level-mission")}
+        {tile("tasks", "Tasks", "Every task, any view", <Table2 className="size-[17px]" />, "bg-level-mission/18 text-level-mission")}
+        {tile("departments", "Departments", "Companies and areas", <Building2 className="size-[17px]" />, "bg-level-task/16 text-level-task")}
+        {tile("sprints", "Sprints", "Now, next, and the past", <Timer className="size-[17px]" />, "bg-primary-hi/18 text-primary-hi")}
+        {tile("blocks", "Blocks", "Time kept for one thing", <Boxes className="size-[17px]" />, "bg-level-project/18 text-level-project")}
         {tile("days", "Days", "The day log", <CalendarDays className="size-[17px]" />, "bg-primary-hi/18 text-primary-hi")}
         {tile("tokens", "Tokens", "One per finished task", <Coins className="size-[17px]" />, "bg-success/16 text-success")}
         {tile("company", "Company", "Goals, roadmaps, priority", <Building2 className="size-[17px]" />, "bg-level-project/18 text-level-project")}

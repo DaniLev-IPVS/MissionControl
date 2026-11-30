@@ -9,20 +9,24 @@ import {
   importNotionNow,
   updateDbTasks,
 } from "@/app/db-actions";
-import type { DbData, DbNewTask, DbTask, DbTaskPatch } from "@/lib/db-types";
-import { cx, Segmented } from "../ui";
-import { DepartmentsPanel } from "./DepartmentsPanel";
+import type { DbData, DbKind, DbNewTask, DbTask, DbTaskPatch, Filter } from "@/lib/db-types";
+import { cx } from "../ui";
 import { makeLookup, type Lookup } from "./query";
-import { SprintsPanel } from "./SprintsPanel";
-import { TasksPanel } from "./TasksPanel";
+import { makeCtx, type Ctx as SchemaCtx } from "./schema";
+import { Workspace } from "./Workspace";
 
-// The Database view: Notion-style tables over Neon. Tasks, Departments and Sprints are three
-// related databases; every relation can be edited, grouped by and filtered on.
+// A database page: Tasks, Departments, Sprints or Blocks. They're related, so each shows the
+// others' information from its own point of view. Data comes from Neon (one load, shared).
 
 type Result<T = unknown> = { ok: boolean; error?: string; value?: T };
 
+/** Open another database with a filter (a department's tasks, a sprint's tasks). */
+export type Navigate = (kind: DbKind, filter?: Omit<Filter, "id">) => void;
+export type Jump = { kind: DbKind; filter?: Omit<Filter, "id">; at: number };
+
 export type DbCtx = {
   data: DbData;
+  ctx: SchemaCtx;
   lookup: Lookup;
   currentSprintId: string | null;
   readOnly: boolean;
@@ -33,7 +37,9 @@ export type DbCtx = {
   /** Run any server action, report its error, reload. */
   act: <T>(p: Promise<Result<T>>) => Promise<T | null>;
   reload: () => void;
-  openTasks: (filter: { field: "department" | "sprint"; id: string }) => void;
+  navigate: Navigate;
+  /** Back-compat for the sprint cards: open the Tasks database filtered. */
+  openTasks: (f: { field: "department" | "sprint"; id: string }) => void;
   flash: (msg: string) => void;
 };
 
@@ -44,18 +50,28 @@ export function useDb() {
   return c;
 }
 
-type Tab = "tasks" | "departments" | "sprints";
-
 // Saves in flight: a poll that lands meanwhile would show the old values, so it waits.
-// (One Database view is open at a time, so a module-level counter is enough.)
+// (One database page is open at a time, so a module-level counter is enough.)
 const pending = { current: 0 };
 
-export function DatabaseView() {
+const localDay = () => new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+
+export function DatabaseView({
+  kind,
+  calendarDocked,
+  onDockCalendar,
+  jump,
+  navigate,
+}: {
+  kind: DbKind;
+  calendarDocked: boolean;
+  onDockCalendar: () => void;
+  jump: Jump | null;
+  navigate: Navigate;
+}) {
   const [data, setData] = useState<DbData | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>("tasks");
   const [notice, setNotice] = useState<string | null>(null);
-  const [jump, setJump] = useState<{ field: "department" | "sprint"; id: string; at: number } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -131,10 +147,11 @@ export function DatabaseView() {
   );
   const createDepartment = useCallback(async (name: string) => act(createDbDepartment(name, "gray")), [act]);
 
-  const ctx = useMemo<DbCtx | null>(() => {
+  const value = useMemo<DbCtx | null>(() => {
     if (!data) return null;
     return {
       data,
+      ctx: makeCtx(data, localDay()),
       lookup: makeLookup(data.tasks, data.departments, data.sprints),
       currentSprintId: data.sprints.find((s) => s.status === "Current")?.id ?? null,
       readOnly: !data.enabled,
@@ -144,102 +161,90 @@ export function DatabaseView() {
       createDepartment,
       act,
       reload: load,
-      openTasks: (f) => {
-        setJump({ ...f, at: Date.now() });
-        setTab("tasks");
-      },
+      navigate,
+      openTasks: (f) => navigate("tasks", { field: f.field, op: "is", values: [f.id] }),
       flash,
     };
-  }, [data, patchTasks, createTasks, deleteTasks, createDepartment, act, load, flash]);
+  }, [data, patchTasks, createTasks, deleteTasks, createDepartment, act, load, flash, navigate]);
 
   if (error && !data) return <div className="rounded-3xl p-5 text-sm text-danger-hi glass">Couldn&apos;t load the database: {error}</div>;
-  if (!ctx) return <div className="rounded-3xl p-5 text-sm text-ink-3 glass">Loading the database…</div>;
+  if (!value) return <div className="rounded-3xl p-5 text-sm text-ink-3 glass">Loading…</div>;
 
   return (
-    <Ctx.Provider value={ctx}>
-      <div className="space-y-4">
-        {!ctx.data.enabled && <SwitchPanel />}
-        {(ctx.data.enabled || ctx.data.tasks.length > 0) && (
-          <>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <Segmented<Tab>
-                label="Database"
-                value={tab}
-                onChange={setTab}
-                options={[
-                  { value: "tasks", label: `Tasks · ${ctx.data.tasks.length}` },
-                  { value: "departments", label: `Departments · ${ctx.data.departments.filter((d) => !d.archived).length}` },
-                  { value: "sprints", label: `Sprints · ${ctx.data.sprints.length}` },
-                ]}
-              />
-              {ctx.readOnly && <span className="text-xs text-ink-3">Preview of the import: read-only until the switch.</span>}
-            </div>
-            {tab === "tasks" && <TasksPanel jump={jump} />}
-            {tab === "departments" && <DepartmentsPanel />}
-            {tab === "sprints" && <SprintsPanel />}
-          </>
-        )}
-        {notice && (
-          <div role="status" className="animate-pop fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full px-4 py-2 text-sm glass-strong">
-            {notice}
-          </div>
-        )}
-      </div>
+    <Ctx.Provider value={value}>
+      <Workspace kind={kind} calendarDocked={calendarDocked} onDockCalendar={onDockCalendar} jump={jump?.kind === kind ? jump : null} />
+      {notice && (
+        <div role="status" className="animate-pop fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full px-4 py-2 text-sm glass-strong">
+          {notice}
+        </div>
+      )}
     </Ctx.Provider>
   );
 }
 
-/** Before the switch: import from Notion and explain how the switch happens. */
-function SwitchPanel() {
+/** Before the switch: three steps from Notion to Neon. */
+export function SwitchPanel() {
   const { data, act, flash } = useDb();
   const [busy, setBusy] = useState(false);
   const counts = data.lastImport?.counts;
+  const imported = !!counts;
+  const runImport = async () => {
+    setBusy(true);
+    const r = await act(importNotionNow());
+    setBusy(false);
+    if (r) flash(`Imported ${r.tasks} tasks, ${r.departments} departments, ${r.sprints} sprints and ${r.days} days.`);
+  };
   return (
-    <section className="rounded-3xl p-5 glass">
-      <div className="flex items-start gap-3">
+    <section className="space-y-4">
+      <div className="flex items-center gap-3">
         <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-primary/20 text-primary-hi">
           <Database className="size-5" />
         </span>
-        <div className="min-w-0 flex-1 space-y-2">
-          <h2 className="text-base font-semibold">Move the board from Notion to Neon</h2>
-          <p className="text-sm text-ink-2">
-            The board still reads and writes Notion. Importing copies your Personal board, Departments, Sprints and the day log
-            into Mission Control&apos;s own database, keeping every relation. Notion isn&apos;t changed. You can import as many
-            times as you like until the switch; each import replaces the copy with what Notion has now.
-          </p>
-          {!data.configured && <p className="text-sm text-danger-hi">The database isn&apos;t connected (DATABASE_URL is missing).</p>}
+        <div>
+          <h2 className="text-base font-semibold">Bring your board over from Notion</h2>
+          <p className="text-sm text-ink-3">Your tasks, departments and sprints, with every link between them. Notion isn&apos;t changed.</p>
+        </div>
+      </div>
+      {!data.configured && <p className="rounded-2xl px-4 py-2.5 text-sm text-danger-hi glass">The database isn&apos;t connected (DATABASE_URL is missing).</p>}
+      <div className="grid gap-3 md:grid-cols-3">
+        <StepCard n={1} done={imported} title="Import from Notion" text={imported ? `Last copy ${new Date(data.lastImport!.at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}. Import again any time to refresh it.` : "Copies everything into Mission Control's own database."}>
+          <button
+            type="button"
+            disabled={busy || !data.configured}
+            onClick={runImport}
+            className="mt-3 inline-flex h-9 items-center gap-2 rounded-full bg-primary px-4 text-xs font-semibold text-white hover:bg-primary-hi disabled:opacity-50"
+          >
+            <DownloadCloud className="size-3.5" />
+            {busy ? "Importing…" : imported ? "Import again" : "Import from Notion"}
+          </button>
+        </StepCard>
+        <StepCard n={2} done={false} title="Check the copy" text={imported ? "It's below, read-only. Group, filter and open sprints to see everything landed." : "After the import, a read-only preview appears below."}>
           {counts && (
-            <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-3">
-              <span>Last import {new Date(data.lastImport!.at).toLocaleString()}</span>
+            <p className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink-2">
               <span className="inline-flex items-center gap-1"><Layers className="size-3" />{counts.tasks} tasks</span>
               <span>{counts.departments} departments</span>
               <span className="inline-flex items-center gap-1"><Timer className="size-3" />{counts.sprints} sprints</span>
               <span>{counts.days} days</span>
             </p>
           )}
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <button
-              type="button"
-              disabled={busy || !data.configured}
-              onClick={async () => {
-                setBusy(true);
-                const r = await act(importNotionNow());
-                setBusy(false);
-                if (r) flash(`Imported ${r.tasks} tasks, ${r.departments} departments, ${r.sprints} sprints and ${r.days} days.`);
-              }}
-              className={cx(
-                "inline-flex items-center gap-2 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-white hover:bg-primary-hi disabled:opacity-50",
-              )}
-            >
-              <DownloadCloud className="size-4" />
-              {busy ? "Importing…" : counts ? "Import again" : "Import from Notion"}
-            </button>
-            <span className="text-xs text-ink-3">
-              The switch itself is one setting on the server (DATA_BACKEND=neon), done right after a final import.
-            </span>
-          </div>
-        </div>
+        </StepCard>
+        <StepCard n={3} done={false} title="Switch the board" text="One last import, then the board runs on Neon. Ask Claude to switch it (it's one server setting). The Influity board stays on Notion." />
       </div>
     </section>
+  );
+}
+
+function StepCard({ n, done, title, text, children }: { n: number; done: boolean; title: string; text: string; children?: React.ReactNode }) {
+  return (
+    <div className="flex flex-col rounded-[22px] p-4 glass">
+      <div className="flex items-center gap-2.5">
+        <span className={cx("grid size-7 shrink-0 place-items-center rounded-full text-xs font-bold", done ? "bg-success/20 text-success" : "bg-white/10 text-ink-2")}>
+          {done ? "✓" : n}
+        </span>
+        <h3 className="text-sm font-semibold">{title}</h3>
+      </div>
+      <p className="mt-2 flex-1 text-[13px] text-ink-3">{text}</p>
+      {children}
+    </div>
   );
 }
