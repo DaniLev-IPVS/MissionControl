@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState, type Dispatch, type DragEvent, type SetStateAction } from "react";
-import { AlertTriangle, Check, ChevronDown, ChevronRight, GripVertical, Plus } from "lucide-react";
-import { CHILD_LEVEL, LEVELS, LEVEL_LABELS, PRIORITIES, isDoneStatus } from "@/lib/config";
+import { AlertTriangle, Check, ChevronDown, ChevronRight, GripVertical, Link2, Plus } from "lucide-react";
+import { CHILD_LEVEL, LEVELS, LEVEL_LABELS, PRIORITIES, isBlockedStatus, isDoneStatus } from "@/lib/config";
 import { isClosedSprint, type DbTask, type DbTaskPatch } from "@/lib/db-types";
 import { lengthOf } from "@/lib/length";
 import { cx, LevelBadge, PriorityPill } from "../ui";
@@ -364,12 +364,35 @@ function Row({
 
   const cell = (field: DbField) => {
     switch (field) {
-      case "status":
+      case "status": {
+        // Blocked by / blocking links: a chip to see and change them (shown once there's a link, or on Blocked and BLOCKING).
+        const by = task.blockedByIds.filter((id) => lookup.tasks.has(id));
+        const holds = data.tasks.filter((t) => t.blockedByIds.includes(task.id));
+        const linkDir = task.status === "BLOCKING" || (!by.length && holds.length) ? "blocking" : "by";
+        const names = (ids: string[]) => ids.map((id) => lookup.tasks.get(id)?.name ?? "(finished or hidden)").join(", ");
+        const tip = [by.length ? `Blocked by: ${names(by)}` : "", holds.length ? `Blocking: ${holds.map((t) => t.name).join(", ")}` : ""].filter(Boolean).join("\n");
         return (
-          <PickerCell label="Status" allowEmpty={false} display={<StatusPill status={task.status} />} selected={[task.status]}
-            options={statusOptions()}
-            onChange={(v) => v[0] && save({ status: v[0] })} />
+          <div className="flex items-center gap-0.5">
+            <div className="min-w-0 flex-1">
+              <PickerCell label="Status" allowEmpty={false} display={<StatusPill status={task.status} />} selected={[task.status]}
+                options={statusOptions()}
+                onChange={(v) => v[0] && save({ status: v[0] })} />
+            </div>
+            {!readOnly && (by.length > 0 || holds.length > 0 || isBlockedStatus(task.status)) && (
+              <button
+                type="button"
+                aria-label={tip || "Link what it's blocked by or blocking"}
+                title={tip || "Link what it's blocked by or blocking"}
+                onClick={() => db.askBlockers(task.id, linkDir)}
+                className={cx("inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 text-[10.5px] hover:bg-white/10", by.length + holds.length ? "text-danger-hi" : "text-ink-3/70")}
+              >
+                <Link2 className="size-3" />
+                {by.length + holds.length || ""}
+              </button>
+            )}
+          </div>
         );
+      }
       case "department":
         return (
           <PickerCell label="Departments" multi width="w-72"

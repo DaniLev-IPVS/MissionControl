@@ -23,6 +23,7 @@ import {
   updateSprint,
 } from "@/lib/neonStore";
 import { createTasksChecked, refuseClosedSprints, updateTasksChecked } from "@/lib/dbWrites";
+import { saveBlockLinks } from "@/lib/blockLinks";
 import { rolloverSprints, saveSprintSettings } from "@/lib/sprints";
 
 // Writes from the Database view. Server actions are reachable by POST, so validate everything.
@@ -231,4 +232,15 @@ export async function importNotionNow(): Promise<Result<ImportResult>> {
     console.error("notion import failed", err);
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
+}
+
+/** Link tasks as blocked by / blocking each other, and set both statuses (lib/blockLinks.ts). */
+export async function linkBlockers(input: { ids: string[]; dir: "by" | "blocking"; others: string[]; replace?: boolean }) {
+  return run(async () => {
+    if (input.dir !== "by" && input.dir !== "blocking") throw new Error("Bad direction");
+    const mine = ids(input.ids, "tasks");
+    const others = ids(input.others, "tasks");
+    if (!mine.length || mine.length > 100 || others.length > 50) throw new Error("Too many links at once");
+    return saveBlockLinks({ ids: mine, dir: input.dir, others, replace: input.replace === true });
+  });
 }

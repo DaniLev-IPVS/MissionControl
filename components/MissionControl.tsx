@@ -20,10 +20,12 @@ import {
 } from "lucide-react";
 import { LEVELS, LEVEL_LABELS, TODAY_TARGET, isDoneStatus, type Level } from "@/lib/config";
 import { dayIsOn } from "@/lib/days";
-import { byCarried, isCarried, isDelegated, isIdle, localDay, lowestLevel, makeMain, moveTo, sections, type Lane } from "@/lib/flow";
+import { byCarried, isCarried, isDelegated, isIdle, localDay, lowestLevel, makeMain, moveTo, sections, type Lane, type Plan } from "@/lib/flow";
 import { useNow, useReminders } from "@/lib/hooks";
 import type { Task } from "@/lib/types";
-import { useBoard } from "@/lib/useBoard";
+import { useBoard, type Runner } from "@/lib/useBoard";
+import { linkBlockers } from "@/app/db-actions";
+import { BlockPrompt } from "./BlockPrompt";
 import { useLive, type LiveScreen } from "@/lib/useLive";
 import { useSpotlightEffect } from "@/lib/liveScreen";
 import { useScreenCommands } from "@/lib/screenRunner";
@@ -70,11 +72,30 @@ const PRIORITY_RANK: Record<string, number> = { P0: 0, P1: 1, P2: 2 };
 const LEVEL_RANK: Record<string, number> = { project: 0, mission: 1, task: 2 };
 
 export default function MissionControl() {
-  const { board, tasks, error, saveError, clearSaveError, lastSync, saving, apply } = useBoard();
+  const { board, tasks, error, saveError, clearSaveError, lastSync, saving, apply: save } = useBoard();
+  // Every board save goes through here: when it turns a task Blocked or BLOCKING, ask what it's
+  // linked to (optional). The Database view asks for its own edits.
+  const [blockAsk, setBlockAsk] = useState<{ ids: string[]; dir: "by" | "blocking" } | null>(null);
+  const apply = useCallback(
+    (plan: Plan, run?: Runner) => {
+      const was = new Map(tasks.map((t) => [t.id, t]));
+      const turned = plan.changes.filter((c) => {
+        const t = was.get(c.id);
+        return (c.patch.status === "Blocked" || c.patch.status === "BLOCKING") && t && t.status !== c.patch.status && (t.board ?? "personal") === "personal";
+      });
+      if (turned.length && !run) {
+        const first = turned[0].patch.status;
+        setBlockAsk({ ids: turned.filter((c) => c.patch.status === first).map((c) => c.id), dir: first === "BLOCKING" ? "blocking" : "by" });
+      }
+      return save(plan, run);
+    },
+    [save, tasks], // the board context changes with tasks anyway
+  );
   const nowMs = useNow();
   const today = nowMs ? localDay(new Date(nowMs)) : "";
 
   // UI state
+  const [linkNote, setLinkNote] = useState<string | null>(null);
   const [detailsId, setDetailsId] = useState<string | null>(null);
   const [adding, setAdding] = useState<null | "type" | "voice">(null);
   const [depts, setDepts] = useState<Set<string>>(new Set());
@@ -358,6 +379,27 @@ export default function MissionControl() {
 
   return (
     <MCContext.Provider value={ctx}>
+      {blockAsk && (
+        <BlockPrompt
+          dir={blockAsk.dir}
+          names={blockAsk.ids.map((id) => tasks.find((t) => t.id === id)?.name ?? "task")}
+          candidates={tasks
+            .filter((t) => (t.board ?? "personal") === "personal" && !blockAsk.ids.includes(t.id))
+            .map((t) => ({ id: t.id, name: t.name, hint: (t.parentId && tasks.find((p) => p.id === t.parentId)?.name) || t.level || undefined }))}
+          onClose={() => setBlockAsk(null)}
+          onSave={async (others) => {
+            const a = blockAsk;
+            setBlockAsk(null);
+            if (!others.length) return;
+            const r = await linkBlockers({ ...a, others });
+            setLinkNote(r.ok ? `Linked ${r.value?.linked ?? 0} block${r.value?.linked === 1 ? "" : "s"}.` : `Couldn't link: ${r.error}`);
+            setTimeout(() => setLinkNote(null), 4000);
+          }}
+        />
+      )}
+      {linkNote && (
+        <div role="status" className="animate-pop fixed bottom-6 left-1/2 z-[60] -translate-x-1/2 rounded-full px-4 py-2 text-sm glass-strong">{linkNote}</div>
+      )}
       {/* Left rail (notification bell) and its panel are part of the layout: the board makes room. */}
       {/* On a phone the bell moves into the top bar and opens as a drop-down instead. */}
       <div className="flex min-h-dvh">

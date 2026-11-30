@@ -7,11 +7,14 @@ import {
   createDbTasks,
   deleteDbTasks,
   importNotionNow,
+  linkBlockers,
   updateDbTasks,
 } from "@/app/db-actions";
 import type { DbData, DbKind, DbNewTask, DbTask, DbTaskPatch, Filter } from "@/lib/db-types";
 import { cascadeStatus } from "@/lib/statusCascade";
-import { cx } from "../ui";
+import { isDoneStatus } from "@/lib/config";
+import { BlockPrompt } from "../BlockPrompt";
+import { cx, useLatest } from "../ui";
 import { makeLookup, type Lookup } from "./query";
 import { makeCtx, type Ctx as SchemaCtx } from "./schema";
 import { Workspace } from "./Workspace";
@@ -42,6 +45,8 @@ export type DbCtx = {
   /** Back-compat for the sprint cards: open the Tasks database filtered. */
   openTasks: (f: { field: "department" | "sprint"; id: string }) => void;
   flash: (msg: string) => void;
+  /** Open the blocked-by / blocking links of a task (the link chip by its status). */
+  askBlockers: (id: string, dir: "by" | "blocking") => void;
 };
 
 const Ctx = createContext<DbCtx | null>(null);
@@ -121,8 +126,18 @@ export function DatabaseView({
     [flash, load],
   );
 
+  // Something just became Blocked or BLOCKING: ask what it's linked to (optional).
+  const [ask, setAsk] = useState<{ ids: string[]; dir: "by" | "blocking" } | null>(null);
+  const latest = useLatest(data);
+
   const patchTasks = useCallback(
     async (changes: { id: string; patch: DbTaskPatch }[]) => {
+      const was = new Map((latest.current?.tasks ?? []).map((t) => [t.id, t.status]));
+      const turned = changes.filter((c) => (c.patch.status === "Blocked" || c.patch.status === "BLOCKING") && was.get(c.id) !== c.patch.status);
+      if (turned.length) {
+        const first = turned[0].patch.status;
+        setAsk({ ids: turned.filter((c) => c.patch.status === first).map((c) => c.id), dir: first === "BLOCKING" ? "blocking" : "by" });
+      }
       // Optimistic: show the change at once, put it back if the save fails. The server moves
       // statuses through the tree; the same rules run here so that shows at once too.
       setData((d) => {
@@ -135,7 +150,7 @@ export function DatabaseView({
       });
       return (await act(updateDbTasks(changes))) !== null;
     },
-    [act],
+    [act, latest],
   );
 
   const createTasks = useCallback(async (tasks: DbNewTask[]) => act(createDbTasks(tasks)), [act]);
@@ -165,6 +180,7 @@ export function DatabaseView({
       navigate,
       openTasks: (f) => navigate("tasks", { field: f.field, op: "is", values: [f.id] }),
       flash,
+      askBlockers: (id, dir) => setAsk({ ids: [id], dir }),
     };
   }, [data, patchTasks, createTasks, deleteTasks, createDepartment, act, load, flash, navigate]);
 
@@ -174,6 +190,20 @@ export function DatabaseView({
   return (
     <Ctx.Provider value={value}>
       <Workspace kind={kind} calendarDocked={calendarDocked} onDockCalendar={onDockCalendar} jump={jump?.kind === kind ? jump : null} />
+      {ask && !value.readOnly && (
+        <BlockAsk
+          ask={ask}
+          tasks={value.data.tasks}
+          onClose={() => setAsk(null)}
+          onSave={async (others) => {
+            const a = ask;
+            setAsk(null);
+            const r = await act(linkBlockers({ ...a, others, replace: a.ids.length === 1 }));
+            if (r && r.linked) flash(`Linked ${r.linked} block${r.linked === 1 ? "" : "s"}${r.statuses ? `, ${r.statuses} status${r.statuses === 1 ? "" : "es"} set` : ""}.`);
+            else if (r) flash("Links removed.");
+          }}
+        />
+      )}
       {notice && (
         <div role="status" className="animate-pop fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-full px-4 py-2 text-sm glass-strong">
           {notice}
@@ -181,6 +211,17 @@ export function DatabaseView({
       )}
     </Ctx.Provider>
   );
+}
+
+/** The blocked-by / blocking prompt over the Database view's own tasks. */
+function BlockAsk({ ask, tasks, onSave, onClose }: { ask: { ids: string[]; dir: "by" | "blocking" }; tasks: DbTask[]; onSave: (others: string[]) => void; onClose: () => void }) {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const one = ask.ids.length === 1 ? ask.ids[0] : null;
+  const initial = !one ? [] : ask.dir === "by" ? byId.get(one)?.blockedByIds ?? [] : tasks.filter((t) => t.blockedByIds.includes(one)).map((t) => t.id);
+  const candidates = tasks
+    .filter((t) => !ask.ids.includes(t.id) && (!isDoneStatus(t.status) || initial.includes(t.id)))
+    .map((t) => ({ id: t.id, name: t.name, hint: (t.parentId && byId.get(t.parentId)?.name) || t.level || undefined }));
+  return <BlockPrompt dir={ask.dir} names={ask.ids.map((id) => byId.get(id)?.name ?? "task")} candidates={candidates} initial={initial} onSave={onSave} onClose={onClose} />;
 }
 
 /** Before the switch: three steps from Notion to Neon. */
