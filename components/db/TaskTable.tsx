@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Plus, Sparkles } from "lucide-react";
+import { useEffect, useMemo, useState, type Dispatch, type DragEvent, type SetStateAction } from "react";
+import { AlertTriangle, Check, ChevronDown, ChevronRight, GripVertical, Plus, Sparkles } from "lucide-react";
 import { ALL_STATUSES, CHILD_LEVEL, LEVELS, LEVEL_LABELS, PRIORITIES, isDoneStatus } from "@/lib/config";
 import { isClosedSprint, type DbTask } from "@/lib/db-types";
 import { cx, LevelBadge, PriorityPill } from "../ui";
@@ -49,6 +49,7 @@ export function TaskTable({
   setSelected,
   remember = false,
   allOpen = false,
+  manual = true,
 }: {
   rows: DbTask[];
   groups?: Group<DbTask>[];
@@ -62,8 +63,13 @@ export function TaskTable({
   remember?: boolean;
   /** Start with every row open (small tables inside another database). */
   allOpen?: boolean;
+  /** No sort is set: rows keep the order you drag them into. */
+  manual?: boolean;
 }) {
-  const { ctx } = useDb();
+  const db = useDb();
+  const { ctx } = db;
+  const [drag, setDrag] = useState<{ id: string; group: string } | null>(null);
+  const [hint, setHint] = useState<{ id: string; where: "before" | "after" | "inside" } | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   // One box per row: it ticks the task off, or picks the row while selecting several.
   const [selectMode, setSelectMode] = useState(false);
@@ -99,12 +105,94 @@ export function TaskTable({
   const allOn = allIds.length > 0 && allIds.every((id) => selected.has(id));
   const hasTree = nest && rows.some((r) => r.parentId && allIds.includes(r.parentId));
 
+  // Drop a row next to another of the same level to put it there (it moves under that row's
+  // parent too), or onto the item one level up to file it inside. Dropping into another group
+  // takes that group's value, like the board.
+  const dropWhere = (dragged: DbTask, target: DbTask, upper: boolean): "before" | "after" | "inside" | null => {
+    if (dragged.id === target.id) return null;
+    if (target.level && dragged.level && target.level === dragged.level) return upper ? "before" : "after";
+    const want = dragged.level === "mission" ? "project" : dragged.level === "task" ? "mission" : null;
+    if (want && target.level === want) return "inside";
+    return null;
+  };
+  const move = (id: string, fromGroup: string, target: DbTask, where: "before" | "after" | "inside", toGroup: string) => {
+    const dragged = ctx.taskById.get(id);
+    if (!dragged) return;
+    const patch: Parameters<typeof db.patchTasks>[0][number]["patch"] = {};
+    const parentId = where === "inside" ? target.id : target.parentId;
+    if (parentId !== dragged.parentId) {
+      if (parentId === dragged.id) return;
+      patch.parentId = parentId;
+    }
+    if (grouped && toGroup !== fromGroup) Object.assign(patch, groupDefaults(groupBy, toGroup));
+    const changes: { id: string; patch: typeof patch }[] = [];
+    if (manual) {
+      // Siblings in their current order, with the dragged row taken out and put back in place.
+      const sibs = db.data.tasks
+        .filter((t) => t.id !== id && (parentId ? t.parentId === parentId : !t.parentId && t.level === dragged.level))
+        .sort((a, b) => a.position - b.position);
+      let at = where === "inside" ? sibs.length : sibs.findIndex((t) => t.id === target.id) + (where === "after" ? 1 : 0);
+      if (at < 0) at = sibs.length;
+      const prev = sibs[at - 1]?.position;
+      const next = sibs[at]?.position;
+      const pos = prev === undefined ? (next === undefined ? 0 : next - 1) : next === undefined ? prev + 1 : (prev + next) / 2;
+      if ((prev !== undefined && pos <= prev) || (next !== undefined && pos >= next)) {
+        // No room between the two (equal positions): number the family again, one apart.
+        const order = [...sibs.slice(0, at), dragged, ...sibs.slice(at)];
+        const base = Math.min(...order.map((t) => t.position));
+        order.forEach((t, i) => {
+          if (t.id === id) patch.position = base + i;
+          else if (t.position !== base + i) changes.push({ id: t.id, patch: { position: base + i } });
+        });
+      } else patch.position = pos;
+    } else if (!Object.keys(patch).length) {
+      db.flash("This view is sorted. Clear the sort to put rows in your own order.");
+      return;
+    }
+    if (Object.keys(patch).length) changes.unshift({ id, patch });
+    if (changes.length) db.patchTasks(changes);
+  };
+  const dnd = (task: DbTask, group: string) => ({
+    dragging: drag?.id === task.id,
+    hint: hint?.id === task.id ? hint.where : null,
+    onGrab: (e: DragEvent) => {
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", task.id);
+      const row = (e.currentTarget as HTMLElement).closest("tr");
+      if (row) e.dataTransfer.setDragImage(row, 24, 14);
+      setDrag({ id: task.id, group });
+    },
+    onEnd: () => {
+      setDrag(null);
+      setHint(null);
+    },
+    onOver: (e: DragEvent<HTMLTableRowElement>) => {
+      const dragged = drag && ctx.taskById.get(drag.id);
+      if (!dragged) return;
+      const r = e.currentTarget.getBoundingClientRect();
+      const where = dropWhere(dragged, task, e.clientY < r.top + r.height / 2);
+      if (!where) {
+        if (hint?.id === task.id) setHint(null);
+        return;
+      }
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      if (hint?.id !== task.id || hint.where !== where) setHint({ id: task.id, where });
+    },
+    onDrop: (e: DragEvent) => {
+      e.preventDefault();
+      if (drag && hint?.id === task.id) move(drag.id, drag.group, task, hint.where, group);
+      setDrag(null);
+      setHint(null);
+    },
+  });
+
   return (
     <div className="overflow-x-auto rounded-2xl glass scroll-thin">
       <table className="w-full min-w-[900px] border-collapse text-[13px]">
         <thead>
           <tr className="border-b border-white/8 text-left text-[11.5px] font-semibold uppercase tracking-wide text-ink-3">
-            <th className="w-9 px-2 py-2">
+            <th className="w-12 px-1 py-2">
               {selectMode && (
                 <Box checked={allOn} tone="select" label={allOn ? "Select none" : "Select all"} onClick={() => setSelected(allOn ? new Set() : new Set(allIds))} />
               )}
@@ -138,7 +226,8 @@ export function TaskTable({
         </thead>
         {groups.map((g) => {
           const open = !collapsed.has(g.key);
-          const list: TreeItem[] = nest ? buildTree(g.rows, isOpen, g.key, ctx.taskById) : g.rows.map((task) => ({ task, depth: 0, childCount: 0, hue: treeHue(task.parentId ?? task.id) }));
+          const ordered = manual ? [...g.rows].sort((a, b) => a.position - b.position) : g.rows;
+          const list: TreeItem[] = nest ? buildTree(ordered, isOpen, g.key, ctx.taskById) : ordered.map((task) => ({ task, depth: 0, childCount: 0, hue: treeHue(task.parentId ?? task.id) }));
           const est = g.rows.reduce((a, t) => a + (isDoneStatus(t.status) ? 0 : (t.estMin ?? 0)), 0);
           return (
             <tbody key={g.key}>
@@ -178,6 +267,7 @@ export function TaskTable({
                   selectMode={selectMode}
                   selected={selected.has(n.task.id)}
                   onSelect={(on) => setSelected((s) => { const x = new Set(s); if (on) x.add(n.task.id); else x.delete(n.task.id); return x; })}
+                  dnd={db.readOnly ? null : dnd(n.task, g.key)}
                 />
               ))}
               {open && <NewRow colSpan={cols.length + 2} defaults={{ ...groupDefaults(groupBy, g.key), ...(nest && !groupDefaults(groupBy, g.key).parentId ? { level: "project" as const } : {}) }} />}
@@ -215,9 +305,18 @@ function Box({ checked, tone, label, onClick, disabled }: { checked: boolean; to
   );
 }
 
+type Dnd = {
+  dragging: boolean;
+  hint: "before" | "after" | "inside" | null;
+  onGrab: (e: DragEvent) => void;
+  onEnd: () => void;
+  onOver: (e: DragEvent<HTMLTableRowElement>) => void;
+  onDrop: (e: DragEvent) => void;
+};
+
 function Row({
-  node, open, onToggle, onOpen, cols, selectMode, selected, onSelect,
-}: { node: TreeRow; open: boolean; onToggle: () => void; onOpen: () => void; cols: { field: DbField; width: string }[]; selectMode: boolean; selected: boolean; onSelect: (on: boolean) => void }) {
+  node, open, onToggle, onOpen, cols, selectMode, selected, onSelect, dnd,
+}: { node: TreeRow; open: boolean; onToggle: () => void; onOpen: () => void; cols: { field: DbField; width: string }[]; selectMode: boolean; selected: boolean; onSelect: (on: boolean) => void; dnd: Dnd | null }) {
   const { task, depth, childCount: shownKids, hue, context } = node;
   const db = useDb();
   const { data, lookup, readOnly } = db;
@@ -291,9 +390,9 @@ function Row({
         );
       }
       case "createdAt":
-        return <span className="px-1.5 text-[12px] text-ink-3">{task.createdAt.slice(0, 10)}</span>;
+        return <span className="px-1.5 text-[12px] text-ink-3" title="Set when the item was made">{task.createdAt.slice(0, 10)}</span>;
       case "doneAt":
-        return <span className="px-1.5 text-[12px] text-ink-3">{task.doneAt?.slice(0, 10) ?? ""}</span>;
+        return <DateCell label="Done at" value={task.doneAt} onChange={(v) => save(v && !done ? { doneAt: v, status: "Done" } : { doneAt: v })} />;
       default:
         return null;
     }
@@ -304,14 +403,42 @@ function Row({
       <tr
         data-task-id={task.id}
         title={context ? (done ? `${task.status}: shown because it still has open work under it` : "Shown so its sub-items keep their place") : undefined}
-        className={cx("group border-b border-white/5 hover:bg-white/[0.03]", selected && "bg-primary/8", done && "opacity-60", context && "opacity-45")}
+        onDragOver={dnd?.onOver}
+        onDrop={dnd?.onDrop}
+        className={cx(
+          "group border-b border-white/5 hover:bg-white/[0.03]",
+          selected && "bg-primary/8",
+          done && "opacity-60",
+          context && "opacity-45",
+          dnd?.dragging && "opacity-30",
+          dnd?.hint === "before" && "shadow-[inset_0_2px_0_rgb(96_140_255)]",
+          dnd?.hint === "after" && "shadow-[inset_0_-2px_0_rgb(96_140_255)]",
+          dnd?.hint === "inside" && "bg-primary/12 outline outline-1 -outline-offset-1 outline-primary/60",
+        )}
       >
-        <td className="px-2 py-0.5">
+        <td className="px-1 py-0.5">
+          <div className="flex items-center gap-0.5">
+          {dnd && !context ? (
+            <span
+              draggable
+              onDragStart={dnd.onGrab}
+              onDragEnd={dnd.onEnd}
+              role="button"
+              aria-label={`Drag ${task.name} to move it`}
+              title="Drag to move: next to an item of the same level, or onto the item it belongs in"
+              className="grid h-5 w-3.5 shrink-0 cursor-grab place-items-center rounded text-ink-3 opacity-0 hover:bg-white/10 hover:text-ink active:cursor-grabbing group-hover:opacity-100"
+            >
+              <GripVertical className="size-3.5" />
+            </span>
+          ) : (
+            <span className="w-3.5 shrink-0" />
+          )}
           {selectMode ? (
             <Box checked={selected} tone="select" label={selected ? `Unselect ${task.name}` : `Select ${task.name}`} onClick={() => onSelect(!selected)} />
           ) : (
             <Box checked={done} tone="done" disabled={readOnly} label={done ? `Mark ${task.name} not done` : `Mark ${task.name} done`} onClick={() => save({ status: done ? "To Start" : "Done" })} />
           )}
+          </div>
         </td>
         <td className="px-1 py-0.5">
           <div className="relative flex items-center gap-1.5" style={{ paddingLeft: depth * 22 }}>

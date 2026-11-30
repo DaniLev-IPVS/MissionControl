@@ -152,6 +152,8 @@ export type DbTaskPatch = Partial<{
   departmentIds: string[];
   blockedByIds: string[];
   position: number;
+  /** When it was finished (ISO, or a day). */
+  doneAt: string | null;
 }>;
 
 export type DbNewTask = {

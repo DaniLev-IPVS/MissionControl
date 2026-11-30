@@ -25,4 +25,6 @@ When Dani asks to "pull up", "show", "open" or "point at" something, put it on t
 - `npm run screen -- show --highlight "Name" …`: scroll to items and light them up. `--open "Name"` opens details. Filters: `--dept Sales --type noise --level task --search … --sort due --clear`
 - `npm run screen -- stage "First" "Second" …`: lays out a plan draft in the Plan view, not saved
 
-Items go by name, part of a name, or Notion page id. It needs `MC_SCREEN_TOKEN` in `.env.local` (the same value as on Vercel). GPT Live uses the same runner (`lib/screenRunner.ts`), so both show things the same way.
+Items go by name, part of a name, or Notion page id.
+
+To change tasks (the personal board runs on Neon), use `npm run board -- …` (see `scripts/board.mjs`), never Notion: `list [--q text] [--done]`, `done|blocked|unblock|main "Name"` (the board's own moves), `set "Name" --status … --due … --parent … --dept … --focus …`, `add "Name" --level task --parent "Mission"`, `delete "Name"`. Same checks as the site. It needs `MC_SCREEN_TOKEN` in `.env.local` (the same value as on Vercel). GPT Live uses the same runner (`lib/screenRunner.ts`), so both show things the same way.

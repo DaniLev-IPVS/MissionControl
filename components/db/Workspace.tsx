@@ -28,6 +28,7 @@ import {
 import { deleteDbView, importNotionNow, saveDbView } from "@/app/db-actions";
 import { DB_TYPE, LAYOUTS_FOR, LAYOUT_LABELS, type DbKind, type DbTask, type FilterOp, type Layout, type SavedView, type ViewConfig, type Filter } from "@/lib/db-types";
 import { CalendarView } from "../CalendarView";
+import { DueCalendar } from "./DueCalendar";
 import { TimelineView } from "../TimelineView";
 import { cx, Switch } from "../ui";
 import { OptionPicker, Popover } from "./cells";
@@ -134,8 +135,10 @@ export function Workspace({ kind, calendarDocked, onDockCalendar, jump }: { kind
   const groups = useMemo(() => groupRows<AnyRow>(rows, groupCol, ctx), [rows, groupCol, ctx]);
 
   const layout = view.layout;
-  const needsImport = !data.enabled && data.tasks.length === 0 && kind !== "blocks" && layout !== "calendar" && !(kind === "tasks" && layout === "timeline");
-  const toolbar = layout !== "calendar" && layout !== "now" && !(kind === "tasks" && layout === "timeline") && !needsImport;
+  // The tasks calendar is a month of due dates (filters apply); the other calendars are the planner.
+  const dueCalendar = kind === "tasks" && layout === "calendar";
+  const needsImport = !data.enabled && data.tasks.length === 0 && kind !== "blocks" && (layout !== "calendar" || dueCalendar) && !(kind === "tasks" && layout === "timeline");
+  const toolbar = (layout !== "calendar" || dueCalendar) && layout !== "now" && !(kind === "tasks" && layout === "timeline") && !needsImport;
 
   return (
     <div className="space-y-3">
@@ -213,11 +216,13 @@ export function Workspace({ kind, calendarDocked, onDockCalendar, jump }: { kind
       {/* ---- The view */}
       {needsImport ? (
         <SwitchPanel />
+      ) : dueCalendar ? (
+        <DueCalendar rows={rows as DbTask[]} />
       ) : layout === "calendar" ? (
         <CalendarView />
       ) : kind === "tasks" ? (
         layout === "table" ? (
-          <TaskTable rows={rows as DbTask[]} groups={view.groupBy ? (groups as never) : undefined} groupBy={view.groupBy} nest={view.nest} columns={visibleColumns(kind, view)} selected={selected} setSelected={setSelected} remember />
+          <TaskTable rows={rows as DbTask[]} groups={view.groupBy ? (groups as never) : undefined} groupBy={view.groupBy} nest={view.nest} columns={visibleColumns(kind, view)} selected={selected} setSelected={setSelected} remember manual={!view.sorts.length} />
         ) : layout === "list" ? (
           <TaskList groups={groups as never} grouped={!!view.groupBy} selected={selected} setSelected={setSelected} />
         ) : layout === "board" ? (

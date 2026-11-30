@@ -8,7 +8,7 @@ import { isDoneStatus } from "@/lib/config";
 import { useNow } from "@/lib/hooks";
 import { DEPARTMENT_COLORS, SPRINT_STATUSES, isClosedSprint, type DbKind, type DbSprint, type DbTask } from "@/lib/db-types";
 import { cx, DueBadge, LevelBadge, PriorityPill, useMC } from "../ui";
-import { EditableText, Pill, PickerCell, Popover } from "./cells";
+import { DateCell, EditableText, Pill, PickerCell, Popover } from "./cells";
 import { useDb } from "./DatabaseView";
 import { COLOR_HEX } from "./query";
 import {
@@ -183,6 +183,17 @@ function RecordCell({ kind, col, row }: { kind: DbKind; col: Column<AnyRow>; row
     const d = row as DeptRow;
     return <ColorPicker color={d.color} onChange={(c) => act(updateDbDepartment(d.id, { color: c }))} />;
   }
+  if (!readOnly && kind === "departments" && col.key === "status") {
+    const d = row as DeptRow;
+    const st = d.archived ? "Archived" : "Active";
+    return (
+      <div className="w-28">
+        <PickerCell label="Department status" allowEmpty={false} display={<Pill label={st} color={d.archived ? "gray" : "green"} />} selected={[st]}
+          options={[{ value: "Active", label: "Active", color: "green" }, { value: "Archived", label: "Archived", color: "gray" }]}
+          onChange={(v) => v[0] && act(updateDbDepartment(d.id, { archived: v[0] === "Archived" }))} />
+      </div>
+    );
+  }
   if (!readOnly && kind === "sprints") {
     const s = row as SprintRow;
     const closed = isClosedSprint(s);
@@ -202,6 +213,12 @@ function RecordCell({ kind, col, row }: { kind: DbKind; col: Column<AnyRow>; row
           onChange={(e) => act(updateDbSprint(s.id, col.key === "start" ? { startDate: e.target.value || null } : { endDate: e.target.value || null }))}
           className="rounded bg-transparent px-1 text-[12.5px] text-ink-2 [color-scheme:dark] hover:bg-white/6"
         />
+      );
+    if (col.key === "goal")
+      return (
+        <div className="min-w-48">
+          <EditableText label="Sprint goal" value={s.goal} placeholder="Add a goal" className="text-[12.5px]" onSave={(v) => act(updateDbSprint(s.id, { goal: v }))} />
+        </div>
       );
   }
   return <ValueCell col={col} row={row} ctx={ctx} />;
@@ -325,7 +342,7 @@ function ColorPicker({ color, onChange }: { color: string; onChange: (c: string)
 // ---- Lists ------------------------------------------------------------------------------------
 
 /** Tasks as a straight to-do list: tick it off, see when it's due and where it belongs. */
-export function TaskList({ groups, grouped, selected, setSelected }: { groups: Group<DbTask>[]; grouped: boolean; selected: Set<string>; setSelected: Dispatch<SetStateAction<Set<string>>> }) {
+export function TaskList({ groups, grouped, selected }: { groups: Group<DbTask>[]; grouped: boolean; selected: Set<string>; setSelected: Dispatch<SetStateAction<Set<string>>> }) {
   const db = useDb();
   const { ctx } = db;
   const [name, setName] = useState("");
@@ -367,15 +384,19 @@ export function TaskList({ groups, grouped, selected, setSelected }: { groups: G
                   >
                     {done && <Check className="size-3" strokeWidth={3} />}
                   </button>
-                  <button type="button" onClick={() => setSelected((s) => { const n = new Set(s); if (n.has(t.id)) n.delete(t.id); else n.add(t.id); return n; })} className={cx("min-w-0 flex-1 truncate text-left text-sm", done && "text-ink-3 line-through")}>
-                    {t.name}
-                    {t.parentId && ctx.taskById.get(t.parentId) && <span className="ml-2 text-xs text-ink-3">↳ {ctx.taskById.get(t.parentId)!.name}</span>}
-                  </button>
+                  <div className={cx("flex min-w-0 flex-1 items-center gap-2 text-sm", done && "text-ink-3 line-through")}>
+                    <div className="min-w-0 flex-1">
+                      {db.readOnly ? <span className="truncate">{t.name}</span> : <EditableText label="Name" value={t.name} onSave={(v) => v && db.patchTasks([{ id: t.id, patch: { name: v } }])} />}
+                    </div>
+                    {t.parentId && ctx.taskById.get(t.parentId) && <span className="hidden shrink-0 truncate text-xs text-ink-3 md:inline">↳ {ctx.taskById.get(t.parentId)!.name}</span>}
+                  </div>
                   <div className="hidden shrink-0 items-center gap-1.5 sm:flex">
                     {t.departmentIds.slice(0, 2).map((d) => { const dep = ctx.deptById.get(d); return dep ? <Pill key={d} label={dep.name} color={dep.color} /> : null; })}
                     <PriorityPill p={t.priority} />
                     {t.estMin !== null && <span className="text-[11px] text-ink-3">{fmtMin(t.estMin)}</span>}
-                    <DueBadge due={t.due?.slice(0, 10) ?? null} today={ctx.today} />
+                    {db.readOnly ? <DueBadge due={t.due?.slice(0, 10) ?? null} today={ctx.today} /> : (
+                      <div className="w-32"><DateCell label="Due date" value={t.due} overdue={!done && !!t.due && t.due.slice(0, 10) < ctx.today} onChange={(v) => db.patchTasks([{ id: t.id, patch: { due: v } }])} /></div>
+                    )}
                   </div>
                 </li>
               );
