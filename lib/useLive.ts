@@ -77,7 +77,6 @@ export function useLive(mc: MC | null, setView: (view: LiveView) => void) {
   const [mics, setMics] = useState<LiveMic[]>([]);
   const [micId, setMicId] = useState(""); // what the user picked ("" = system default)
   const [activeMic, setActiveMic] = useState(""); // the device actually in use right now
-  useEffect(() => setMicId(readMic()), []);
 
   const conn = useRef<Conn | null>(null);
   const mcRef = useRef(mc);
@@ -147,7 +146,9 @@ export function useLive(mc: MC | null, setView: (view: LiveView) => void) {
       if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === "undefined")
         throw new Error("This browser can't do live voice.");
       // The picked mic is asked for, not demanded: if it's unplugged the default is used instead.
-      stream = await navigator.mediaDevices.getUserMedia({ audio: micConstraints(readMic()) });
+      const saved = readMic();
+      setMicId(saved);
+      stream = await navigator.mediaDevices.getUserMedia({ audio: micConstraints(saved) });
       setActiveMic(stream.getAudioTracks()[0]?.getSettings().deviceId ?? "");
       // Device names only show once the microphone is allowed, so list them now.
       void listMics().then(setMics).catch(() => {});

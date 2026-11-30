@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import { AudioLines, Check, LoaderCircle, Mic, MicOff, PhoneOff, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { AudioLines, Check, ChevronUp, LoaderCircle, Mic, MicOff, PhoneOff, X } from "lucide-react";
 import { formatElapsed, useNow } from "@/lib/hooks";
 import type { Live, LiveActivity } from "@/lib/useLive";
 import { cx } from "./ui";
@@ -83,19 +83,22 @@ export function LiveDock({ live }: { live: Live }) {
             {live.muted ? " · your microphone is off" : ""}
           </p>
         </div>
-        <button
-          onClick={live.toggleMute}
-          disabled={connecting}
-          aria-pressed={live.muted}
-          aria-label={live.muted ? "Unmute the microphone" : "Mute the microphone"}
-          title={live.muted ? "Unmute" : "Mute"}
-          className={cx(
-            "grid size-10 shrink-0 place-items-center rounded-full disabled:opacity-40",
-            live.muted ? "bg-warning/20 text-warning ring-1 ring-warning/40" : "text-ink-2 glass-chip hover:text-ink",
-          )}
-        >
-          {live.muted ? <MicOff className="size-4" /> : <Mic className="size-4" />}
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            onClick={live.toggleMute}
+            disabled={connecting}
+            aria-pressed={live.muted}
+            aria-label={live.muted ? "Unmute the microphone" : "Mute the microphone"}
+            title={live.muted ? "Unmute" : "Mute"}
+            className={cx(
+              "grid size-10 place-items-center rounded-full disabled:opacity-40",
+              live.muted ? "bg-warning/20 text-warning ring-1 ring-warning/40" : "text-ink-2 glass-chip hover:text-ink",
+            )}
+          >
+            {live.muted ? <MicOff className="size-4" /> : <Mic className="size-4" />}
+          </button>
+          <MicMenu live={live} disabled={connecting} />
+        </div>
         <button
           onClick={live.stop}
           aria-label="End the live session"
@@ -145,6 +148,77 @@ export function LiveDock({ live }: { live: Live }) {
         </div>
       )}
     </section>
+  );
+}
+
+/** The little arrow beside Mute: pick which microphone GPT Live hears. Opens upward, the dock sits low. */
+function MicMenu({ live, disabled }: { live: Live; disabled: boolean }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    ref.current?.querySelector<HTMLElement>("[aria-checked=true]")?.focus({ preventScroll: true });
+    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [open]);
+  // Checked row: the device in use. "System default" when nothing was picked.
+  const current = live.micId ? live.activeMic || live.micId : "";
+  const rows = [{ id: "", label: "System default" }, ...live.mics];
+  const pick = (id: string) => {
+    setOpen(false);
+    void live.chooseMic(id);
+  };
+  return (
+    <div ref={ref} className="relative">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        disabled={disabled}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label="Choose the microphone"
+        title="Choose the microphone"
+        className={cx(
+          "grid h-10 w-6 place-items-center rounded-full text-ink-3 hover:text-ink disabled:opacity-40",
+          open && "bg-white/10 text-ink",
+        )}
+      >
+        <ChevronUp className={cx("size-4 transition-transform", !open && "rotate-180")} />
+      </button>
+      {open && (
+        <div role="menu" aria-label="Microphone" className="animate-pop absolute bottom-12 right-0 z-50 w-72 rounded-2xl p-1.5 glass-menu">
+          <p className="px-2.5 pb-1 pt-1 text-[11px] font-bold uppercase tracking-wider text-ink-3">Microphone</p>
+          {rows.map((m) => {
+            const on = m.id === current;
+            return (
+              <button
+                key={m.id || "default"}
+                role="menuitemradio"
+                aria-checked={on}
+                onClick={() => pick(m.id)}
+                className={cx(
+                  "flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-sm hover:bg-white/10",
+                  on ? "text-ink" : "text-ink-2 hover:text-ink",
+                )}
+              >
+                <Check className={cx("size-3.5 shrink-0 text-primary-hi", !on && "invisible")} aria-hidden />
+                <span className="min-w-0 truncate">{m.label}</span>
+              </button>
+            );
+          })}
+          {live.mics.length === 0 && <p className="px-2.5 pb-1.5 pt-1 text-xs text-ink-3">No other microphones found.</p>}
+        </div>
+      )}
+    </div>
   );
 }
 
