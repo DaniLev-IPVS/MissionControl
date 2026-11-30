@@ -30,6 +30,8 @@ export type TreeRow = {
   childCount: number;
   /** Ring color, shared by siblings: it comes from the parent (a root uses its own id). */
   hue: number;
+  /** Shown only to keep the levels whole: a finished or filtered-out parent of rows in view. */
+  context?: boolean;
 };
 
 const TREE_HUES = [210, 265, 150, 25, 330, 185, 45, 290, 100, 0, 235, 160];
@@ -52,7 +54,24 @@ export const isBucket = (x: TreeItem): x is BucketRow => "bucket" in x;
  * with no mission, never sits beside the projects; it goes under a heading that says what's
  * missing ("Missions without a project", "Tasks without a mission"), at the end.
  */
-export function buildTree(list: DbTask[], isOpen: (id: string) => boolean, scope = ""): TreeItem[] {
+export function buildTree(list: DbTask[], isOpen: (id: string) => boolean, scope = "", all?: Map<string, DbTask>): TreeItem[] {
+  // A row whose parent isn't in view (finished, or filtered out) brings that parent, and its
+  // parent, along as faded context rows, so a task never floats up beside the projects.
+  const context = new Set<string>();
+  if (all) {
+    const have = new Set(list.map((t) => t.id));
+    const extra: DbTask[] = [];
+    for (const t of list) {
+      let p = t.parentId ? all.get(t.parentId) : undefined;
+      for (let guard = 0; p && guard < 6 && !have.has(p.id); guard++) {
+        have.add(p.id);
+        context.add(p.id);
+        extra.push(p);
+        p = p.parentId ? all.get(p.parentId) : undefined;
+      }
+    }
+    list = [...list, ...extra];
+  }
   const inList = new Set(list.map((t) => t.id));
   const children = new Map<string, DbTask[]>();
   const roots: DbTask[] = [];
@@ -72,7 +91,7 @@ export function buildTree(list: DbTask[], isOpen: (id: string) => boolean, scope
     if (seen.has(t.id)) return;
     seen.add(t.id);
     const kids = children.get(t.id) ?? [];
-    out.push({ task: t, depth, childCount: kids.length, hue });
+    out.push({ task: t, depth, childCount: kids.length, hue, ...(context.has(t.id) ? { context: true } : {}) });
     if (kids.length && isOpen(t.id)) {
       const childHue = treeHue(t.id);
       for (const c of kids) walk(c, depth + 1, childHue);

@@ -63,6 +63,7 @@ export function TaskTable({
   /** Start with every row open (small tables inside another database). */
   allOpen?: boolean;
 }) {
+  const { ctx } = useDb();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   // One box per row: it ticks the task off, or picks the row while selecting several.
   const [selectMode, setSelectMode] = useState(false);
@@ -137,7 +138,7 @@ export function TaskTable({
         </thead>
         {groups.map((g) => {
           const open = !collapsed.has(g.key);
-          const list: TreeItem[] = nest ? buildTree(g.rows, isOpen, g.key) : g.rows.map((task) => ({ task, depth: 0, childCount: 0, hue: treeHue(task.parentId ?? task.id) }));
+          const list: TreeItem[] = nest ? buildTree(g.rows, isOpen, g.key, ctx.taskById) : g.rows.map((task) => ({ task, depth: 0, childCount: 0, hue: treeHue(task.parentId ?? task.id) }));
           const est = g.rows.reduce((a, t) => a + (isDoneStatus(t.status) ? 0 : (t.estMin ?? 0)), 0);
           return (
             <tbody key={g.key}>
@@ -217,7 +218,7 @@ function Box({ checked, tone, label, onClick, disabled }: { checked: boolean; to
 function Row({
   node, open, onToggle, onOpen, cols, selectMode, selected, onSelect,
 }: { node: TreeRow; open: boolean; onToggle: () => void; onOpen: () => void; cols: { field: DbField; width: string }[]; selectMode: boolean; selected: boolean; onSelect: (on: boolean) => void }) {
-  const { task, depth, childCount: shownKids, hue } = node;
+  const { task, depth, childCount: shownKids, hue, context } = node;
   const db = useDb();
   const { data, lookup, readOnly } = db;
   const save = (patch: Parameters<typeof db.patchTasks>[0][number]["patch"]) => !readOnly && db.patchTasks([{ id: task.id, patch }]);
@@ -300,7 +301,11 @@ function Row({
 
   return (
     <>
-      <tr data-task-id={task.id} className={cx("group border-b border-white/5 hover:bg-white/[0.03]", selected && "bg-primary/8", done && "opacity-60")}>
+      <tr
+        data-task-id={task.id}
+        title={context ? (done ? `${task.status}: shown because it still has open work under it` : "Shown so its sub-items keep their place") : undefined}
+        className={cx("group border-b border-white/5 hover:bg-white/[0.03]", selected && "bg-primary/8", done && "opacity-60", context && "opacity-45")}
+      >
         <td className="px-2 py-0.5">
           {selectMode ? (
             <Box checked={selected} tone="select" label={selected ? `Unselect ${task.name}` : `Select ${task.name}`} onClick={() => onSelect(!selected)} />
