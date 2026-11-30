@@ -174,7 +174,7 @@ export function DatabaseView({
     <Ctx.Provider value={value}>
       <Workspace kind={kind} calendarDocked={calendarDocked} onDockCalendar={onDockCalendar} jump={jump?.kind === kind ? jump : null} />
       {notice && (
-        <div role="status" className="animate-pop fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full px-4 py-2 text-sm glass-strong">
+        <div role="status" className="animate-pop fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-full px-4 py-2 text-sm glass-strong">
           {notice}
         </div>
       )}

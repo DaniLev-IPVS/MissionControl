@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState, type Dispatch, type DragEvent, type SetStateAction } from "react";
+import { useEffect, useMemo, useState, type Dispatch, type DragEvent, type MouseEvent, type SetStateAction } from "react";
 import { AlertTriangle, Check, ChevronDown, ChevronRight, GripVertical, Plus } from "lucide-react";
 import { CHILD_LEVEL, LEVELS, LEVEL_LABELS, PRIORITIES, isDoneStatus } from "@/lib/config";
-import { isClosedSprint, type DbTask } from "@/lib/db-types";
+import { isClosedSprint, type DbTask, type DbTaskPatch } from "@/lib/db-types";
 import { lengthOf } from "@/lib/length";
 import { cx, LevelBadge, PriorityPill } from "../ui";
 import { DateCell, EditableText, LengthCell, Pill, PickerCell, StatusPill, type Option } from "./cells";
@@ -105,6 +105,69 @@ export function TaskTable({
   const allIds = rows.map((r) => r.id);
   const allOn = allIds.length > 0 && allIds.every((id) => selected.has(id));
   const hasTree = nest && rows.some((r) => r.parentId && allIds.includes(r.parentId));
+
+  // Each group's rows as drawn, and every drawn row in order (for Shift-click ranges).
+  const layout = useMemo(() => {
+    const flat: string[] = [];
+    const out = groups.map((g) => {
+      const ordered = manual ? [...g.rows].sort((a, b) => a.position - b.position) : g.rows;
+      const list: TreeItem[] = nest ? buildTree(ordered, isOpen, g.key, ctx.taskById) : ordered.map((task) => ({ task, depth: 0, childCount: 0, hue: treeHue(task.parentId ?? task.id) }));
+      // Where each row sits in `flat` (-1 for the warning rows and closed groups).
+      const at = list.map((n) => (collapsed.has(g.key) || isBucket(n) ? -1 : flat.push(n.task.id) - 1));
+      return { g, list, at };
+    });
+    return { groups: out, flat };
+    // isOpen reads openRows
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groups, manual, nest, openRows, collapsed, ctx.taskById]);
+
+  // Everything under a row that this view shows, at any depth, open or closed (Cmd-click takes it).
+  const under = useMemo(() => {
+    const kids = new Map<string, string[]>();
+    for (const t of db.data.tasks) if (t.parentId) kids.set(t.parentId, [...(kids.get(t.parentId) ?? []), t.id]);
+    const shown = new Set(allIds);
+    return (id: string) => {
+      const out: string[] = [];
+      const seen = new Set([id]);
+      const walk = (p: string) => {
+        for (const k of kids.get(p) ?? []) {
+          if (seen.has(k)) continue;
+          seen.add(k);
+          if (shown.has(k)) out.push(k);
+          walk(k);
+        }
+      };
+      walk(id);
+      return out;
+    };
+  }, [db.data.tasks, allIds]);
+
+  // Click: that row only. Shift: every row from the last one clicked. Cmd/Ctrl: the row with
+  // everything under it. Cmd+Shift: the range, with everything under each row in it.
+  const [anchor, setAnchor] = useState<string | null>(null);
+  const pick = (id: string, idx: number, shift: boolean, deep: boolean) => {
+    const { flat } = layout;
+    let ids = [id];
+    let on = !selected.has(id);
+    const from = selected.size ? anchor : null; // after Clear, a Shift-click starts a new range here
+    if (shift && from) {
+      let a = -1;
+      flat.forEach((x, i) => { if (x === from && (a < 0 || Math.abs(i - idx) < Math.abs(a - idx))) a = i; });
+      if (a >= 0) {
+        ids = flat.slice(Math.min(a, idx), Math.max(a, idx) + 1);
+        // A range follows the row it starts from (ticked: tick them all; unticked: untick them all).
+        on = selected.has(from) || !selected.has(id);
+      }
+    }
+    if (deep) ids = [...ids, ...ids.flatMap(under)];
+    setAnchor(id);
+    setSelected((s) => {
+      const x = new Set(s);
+      for (const i of ids) if (on) x.add(i); else x.delete(i);
+      return x;
+    });
+  };
+  const group = selected.size > 1 ? [...selected] : null;
 
   // Drop a row next to another of the same level to put it there (it moves under that row's
   // parent too), or onto the item one level up to file it inside. Dropping into another group
@@ -215,10 +278,8 @@ export function TaskTable({
             ))}
           </tr>
         </thead>
-        {groups.map((g) => {
+        {layout.groups.map(({ g, list, at }) => {
           const open = !collapsed.has(g.key);
-          const ordered = manual ? [...g.rows].sort((a, b) => a.position - b.position) : g.rows;
-          const list: TreeItem[] = nest ? buildTree(ordered, isOpen, g.key, ctx.taskById) : ordered.map((task) => ({ task, depth: 0, childCount: 0, hue: treeHue(task.parentId ?? task.id) }));
           const est = g.rows.reduce((a, t) => a + (isDoneStatus(t.status) ? 0 : (t.estMin ?? 0)), 0);
           return (
             <tbody key={g.key}>
@@ -233,7 +294,7 @@ export function TaskTable({
                   </td>
                 </tr>
               )}
-              {open && list.map((n) => isBucket(n) ? (
+              {open && list.map((n, i) => isBucket(n) ? (
                 <tr key={n.key} className="border-b border-white/5 bg-warning/[0.04]">
                   <td />
                   <td colSpan={cols.length + 1} className="px-1 py-1">
@@ -251,12 +312,13 @@ export function TaskTable({
                 <Row
                   key={`${g.key}-${n.task.id}`}
                   node={n}
+                  group={group && selected.has(n.task.id) ? group : null}
+                  onPick={(shift, deep) => pick(n.task.id, at[i], shift, deep)}
                   open={isOpen(n.task.id)}
                   onToggle={() => toggleRow(n.task.id)}
                   onOpen={() => !isOpen(n.task.id) && toggleRow(n.task.id)}
                   cols={cols}
                   selected={selected.has(n.task.id)}
-                  onSelect={(on) => setSelected((s) => { const x = new Set(s); if (on) x.add(n.task.id); else x.delete(n.task.id); return x; })}
                   dnd={db.readOnly ? null : dnd(n.task, g.key)}
                 />
               ))}
@@ -273,14 +335,14 @@ export function TaskTable({
 const ring = (hue: number, a = 1) => `hsl(${hue} 85% 65% / ${a})`;
 
 /** The row's one box: a thin outline until it's ticked (green for done, blue for selected). */
-function Box({ checked, tone, label, onClick, disabled }: { checked: boolean; tone: "done" | "select"; label: string; onClick: () => void; disabled?: boolean }) {
+function Box({ checked, tone, label, title, onClick, disabled }: { checked: boolean; tone: "done" | "select"; label: string; title?: string; onClick: () => void; disabled?: boolean }) {
   return (
     <button
       type="button"
       role="checkbox"
       aria-checked={checked}
       aria-label={label}
-      title={label}
+      title={title ?? label}
       disabled={disabled}
       onClick={onClick}
       className={cx(
@@ -295,6 +357,38 @@ function Box({ checked, tone, label, onClick, disabled }: { checked: boolean; to
   );
 }
 
+/**
+ * One edit, spread over several tasks. Departments move by difference (what was added or removed
+ * on the edited row, so each task keeps its others); a new parent skips the tasks that can't go
+ * under it (the parent itself and everything above it); a length skips projects and missions with
+ * work under them (theirs is the sum of that work).
+ */
+export function spreadPatch(ids: string[], patch: DbTaskPatch, source: DbTask | null, tasks: DbTask[]) {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const skip = new Set<string>();
+  for (let cur = patch.parentId ?? null; cur && !skip.has(cur); cur = byId.get(cur)?.parentId ?? null) skip.add(cur);
+  if ("estMin" in patch) for (const t of tasks) if (t.parentId) skip.add(t.parentId);
+  const next = patch.departmentIds;
+  const added = source && next ? next.filter((d) => !source.departmentIds.includes(d)) : null;
+  const removed = source && next ? source.departmentIds.filter((d) => !next.includes(d)) : null;
+  return ids
+    .filter((id) => !skip.has(id))
+    .map((id) => {
+      if (!added || !removed) return { id, patch };
+      const had = byId.get(id)?.departmentIds ?? [];
+      return { id, patch: { ...patch, departmentIds: [...new Set([...had.filter((d) => !removed.includes(d)), ...added])] } };
+    });
+}
+
+/** A Shift or Cmd/Ctrl click anywhere on a row selects instead of editing (not while typing in a field). */
+function isPickClick(e: MouseEvent<HTMLElement>) {
+  if (!(e.shiftKey || e.metaKey || e.ctrlKey)) return false;
+  const t = e.target as HTMLElement;
+  if (!e.currentTarget.contains(t)) return false; // a menu opened from this row (it lives in a portal)
+  const typing = t === document.activeElement && (t.tagName === "TEXTAREA" || (t instanceof HTMLInputElement && t.type === "text"));
+  return !typing;
+}
+
 type Dnd = {
   dragging: boolean;
   hint: "before" | "after" | "inside" | null;
@@ -305,12 +399,31 @@ type Dnd = {
 };
 
 function Row({
-  node, open, onToggle, onOpen, cols, selected, onSelect, dnd,
-}: { node: TreeRow; open: boolean; onToggle: () => void; onOpen: () => void; cols: { field: DbField; width: string }[]; selected: boolean; onSelect: (on: boolean) => void; dnd: Dnd | null }) {
+  node, open, onToggle, onOpen, cols, selected, group, onPick, dnd,
+}: {
+  node: TreeRow;
+  open: boolean;
+  onToggle: () => void;
+  onOpen: () => void;
+  cols: { field: DbField; width: string }[];
+  selected: boolean;
+  /** Every selected task, when this row is one of several selected: an edit here changes them all. */
+  group: string[] | null;
+  onPick: (shift: boolean, deep: boolean) => void;
+  dnd: Dnd | null;
+}) {
   const { task, depth, childCount: shownKids, hue, context } = node;
   const db = useDb();
   const { data, lookup, readOnly } = db;
-  const save = (patch: Parameters<typeof db.patchTasks>[0][number]["patch"]) => !readOnly && db.patchTasks([{ id: task.id, patch }]);
+  const saveOne = (patch: DbTaskPatch) => !readOnly && db.patchTasks([{ id: task.id, patch }]);
+  const save = (patch: DbTaskPatch) => {
+    if (readOnly) return;
+    if (!group) return saveOne(patch);
+    const changes = spreadPatch(group, patch, task, data.tasks);
+    if (!changes.length) return;
+    db.patchTasks(changes);
+    db.flash(`Changed ${changes.length} of ${group.length} selected${changes.length < group.length ? " (the rest can't take it)" : ""}.`);
+  };
   const [adding, setAdding] = useState(false);
   const done = isDoneStatus(task.status);
   const today = new Date().toISOString().slice(0, 10);
@@ -398,9 +511,16 @@ function Row({
         title={context ? (done ? `${task.status}: shown because it still has open work under it` : "Shown so its sub-items keep their place") : undefined}
         onDragOver={dnd?.onOver}
         onDrop={dnd?.onDrop}
+        onMouseDownCapture={(e) => isPickClick(e) && e.preventDefault()}
+        onClickCapture={(e) => {
+          if (!isPickClick(e)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onPick(e.shiftKey, e.metaKey || e.ctrlKey);
+        }}
         className={cx(
           "group border-b border-white/5 hover:bg-white/[0.03]",
-          selected && "bg-primary/8",
+          selected && "bg-primary/10 shadow-[inset_2px_0_0_rgb(96_140_255)]",
           done && "opacity-60",
           context && "opacity-45",
           dnd?.dragging && "opacity-30",
@@ -426,7 +546,7 @@ function Row({
           ) : (
             <span className="w-3.5 shrink-0" />
           )}
-          <Box checked={selected} tone="select" label={selected ? `Unselect ${task.name}` : `Select ${task.name}`} onClick={() => onSelect(!selected)} />
+          <Box checked={selected} tone="select" label={selected ? `Unselect ${task.name}` : `Select ${task.name}`} title="Shift-click for a range, ⌘-click to take everything under it too" onClick={() => onPick(false, false)} />
           </div>
         </td>
         <td className="px-1 py-0.5">
@@ -451,7 +571,7 @@ function Row({
             )}
             <LevelBadge level={task.level} />
             <div className={cx("min-w-0 flex-1", done && "line-through decoration-ink-3")}>
-              <EditableText label="Name" value={task.name} onSave={(v) => v && save({ name: v })} className="font-medium" />
+              <EditableText label="Name" value={task.name} onSave={(v) => v && saveOne({ name: v })} className="font-medium" />
             </div>
             {childCount > 0 && <span className="shrink-0 rounded bg-white/6 px-1 text-[10.5px] text-ink-3" title="Sub-items">{childCount}</span>}
             {!readOnly && (

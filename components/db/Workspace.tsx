@@ -37,6 +37,7 @@ import { BlockNow, BoardLayout, PeriodTimeline, RecordList, RecordTable, TaskLis
 import { applyView, builtInViews, canGroup, columnOf, COLUMNS, groupRows, rowsFor, visibleColumns, type AnyRow, type BuiltIn, type Column } from "./schema";
 import { SprintNow } from "./SprintsPanel";
 import { TaskTable } from "./TaskTable";
+import { LENGTH_STEPS } from "@/lib/length";
 
 // One database: a row of view tabs (built-in ones first, then the views you save), a toolbar to
 // filter, sort and group by any column, and the view itself. Collections (Tasks, Departments)
@@ -131,6 +132,11 @@ export function Workspace({ kind, calendarDocked, onDockCalendar, jump }: { kind
 
   const allRows = useMemo(() => rowsFor(kind, ctx), [kind, ctx]);
   const rows = useMemo(() => applyView(kind, allRows, view, ctx, search), [kind, allRows, view, ctx, search]);
+  // Only what this view shows counts as selected, so a filter or search never leaves hidden tasks in a mass change.
+  const shown = useMemo(() => {
+    const ids = new Set(rows.map((r) => r.id));
+    return new Set([...selected].filter((id) => ids.has(id)));
+  }, [selected, rows]);
   const groupCol = columnOf(kind, view.groupBy);
   const groups = useMemo(() => groupRows<AnyRow>(rows, groupCol, ctx), [rows, groupCol, ctx]);
 
@@ -211,7 +217,7 @@ export function Workspace({ kind, calendarDocked, onDockCalendar, jump }: { kind
         </div>
       )}
 
-      {kind === "tasks" && selected.size > 0 && !db.readOnly && (layout === "table" || layout === "list") && <BulkBar selected={selected} clear={() => setSelected(new Set())} />}
+      {kind === "tasks" && shown.size > 0 && !db.readOnly && (layout === "table" || layout === "list") && <BulkBar selected={shown} clear={() => setSelected(new Set())} />}
 
       {/* ---- The view */}
       {needsImport ? (
@@ -222,9 +228,9 @@ export function Workspace({ kind, calendarDocked, onDockCalendar, jump }: { kind
         <CalendarView />
       ) : kind === "tasks" ? (
         layout === "table" ? (
-          <TaskTable rows={rows as DbTask[]} groups={view.groupBy ? (groups as never) : undefined} groupBy={view.groupBy} nest={view.nest} columns={visibleColumns(kind, view)} selected={selected} setSelected={setSelected} remember manual={!view.sorts.length} />
+          <TaskTable rows={rows as DbTask[]} groups={view.groupBy ? (groups as never) : undefined} groupBy={view.groupBy} nest={view.nest} columns={visibleColumns(kind, view)} selected={shown} setSelected={setSelected} remember manual={!view.sorts.length} />
         ) : layout === "list" ? (
-          <TaskList groups={groups as never} grouped={!!view.groupBy} selected={selected} setSelected={setSelected} />
+          <TaskList groups={groups as never} grouped={!!view.groupBy} selected={shown} setSelected={setSelected} />
         ) : layout === "board" ? (
           <BoardLayout kind={kind} rows={rows} by={view.boardBy} />
         ) : (
@@ -574,18 +580,24 @@ function SortMenu({ kind, view, set }: { kind: DbKind; view: ViewConfig; set: (p
   );
 }
 
-/** Act on several selected tasks at once. */
+/** Act on several selected tasks at once. Editing any selected row's cell does the same. */
 function BulkBar({ selected, clear }: { selected: Set<string>; clear: () => void }) {
   const db = useDb();
   const { ctx } = db;
   const ids = [...selected];
-  const apply = (patch: Parameters<typeof db.patchTasks>[0][number]["patch"]) => db.patchTasks(ids.map((id) => ({ id, patch })));
+  const apply = (patch: Parameters<typeof db.patchTasks>[0][number]["patch"]) => {
+    db.patchTasks(ids.map((id) => ({ id, patch })));
+    if (ids.length > 1) db.flash(`Changed ${ids.length} tasks.`);
+  };
+  // Lengths go on tasks: a project's or mission's length is the sum of the work under it.
+  const leaves = ids.filter((id) => !db.data.tasks.some((t) => t.parentId === id));
   const statusCol = columnOf("tasks", "status")!;
   const prioCol = columnOf("tasks", "priority")!;
   const deptCol = columnOf("tasks", "department")!;
   return (
-    <div className="flex flex-wrap items-center gap-2 rounded-2xl px-3 py-2 text-xs glass-strong">
-      <b>{ids.length} selected</b>
+    // Floats at the bottom, so the rows don't jump down when the first one is ticked (Shift-click aims at them).
+    <div className="animate-pop fixed bottom-5 left-1/2 z-40 flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-wrap items-center gap-1 rounded-2xl px-3 py-1.5 text-xs shadow-2xl ring-1 ring-white/12 glass-strong">
+      <b className="pr-1">{ids.length} selected</b>
       <Menu label="Status">{(close) => statusCol.options!(ctx).map((o) => <MenuItem key={o.value} onClick={() => { apply({ status: o.value }); close(); }}>{o.label}</MenuItem>)}</Menu>
       <Menu label="Sprint">
         {(close) => [
@@ -604,6 +616,19 @@ function BulkBar({ selected, clear }: { selected: Set<string>; clear: () => void
         ))}
       </Menu>
       <Menu label="Priority">{(close) => prioCol.options!(ctx).map((o) => <MenuItem key={o.value} onClick={() => { apply({ priority: o.value }); close(); }}>{o.label}</MenuItem>)}</Menu>
+      <Menu label="Due">{(close) => <DueForm onApply={(due) => { apply({ due }); close(); }} />}</Menu>
+      <Menu label="Length">
+        {(close) => leaves.length ? [
+          ...LENGTH_STEPS.map((m) => (
+            <MenuItem key={m} onClick={() => {
+              db.patchTasks(leaves.map((id) => ({ id, patch: { estMin: m } })));
+              db.flash(`Length ${fmtMin(m)} on ${leaves.length} task${leaves.length === 1 ? "" : "s"}.`);
+              close();
+            }}>{fmtMin(m)}</MenuItem>
+          )),
+          leaves.length < ids.length && <p key="note" className="px-2 py-1 text-[11.5px] text-ink-3">Projects and missions add up the work under them, so they keep theirs.</p>,
+        ] : <p className="px-2 py-1 text-[12.5px] text-ink-3">Only projects and missions are selected: their length is the work under them.</p>}
+      </Menu>
       <button
         type="button"
         onClick={async () => {
@@ -615,7 +640,23 @@ function BulkBar({ selected, clear }: { selected: Set<string>; clear: () => void
       >
         <Trash2 className="size-3.5" /> Delete
       </button>
-      <button type="button" onClick={clear} className="ml-auto text-ink-3 hover:text-ink">Clear selection</button>
+      <span className="hidden pl-2 text-ink-3 2xl:inline">Edit any selected row to change all · Shift-click a range · ⌘-click takes what&apos;s under it</span>
+      <button type="button" onClick={clear} className="pl-2 text-ink-3 hover:text-ink">Clear</button>
     </div>
+  );
+}
+
+const fmtMin = (m: number) => (m < 60 ? `${m}m` : m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m / 60}h`);
+
+function DueForm({ onApply }: { onApply: (due: string | null) => void }) {
+  const [day, setDay] = useState("");
+  return (
+    <form className="space-y-2 p-1" onSubmit={(e) => { e.preventDefault(); if (day) onApply(day); }}>
+      <input autoFocus type="date" aria-label="Due date for all selected" value={day} onChange={(e) => setDay(e.target.value)} className="w-full rounded-lg bg-white/8 px-2 py-1.5 text-[13px] outline-none [color-scheme:dark]" />
+      <div className="flex gap-2">
+        <button type="submit" disabled={!day} className="flex-1 rounded-lg bg-primary px-2 py-1.5 text-xs font-semibold text-white disabled:opacity-50">Set due date</button>
+        <button type="button" onClick={() => onApply(null)} className="rounded-lg px-2 py-1.5 text-xs text-ink-3 hover:bg-white/8">Clear</button>
+      </div>
+    </form>
   );
 }
