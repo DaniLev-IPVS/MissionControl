@@ -6,7 +6,7 @@ import { createDbDepartment, createDbSprint, updateDbDepartment, updateDbSprint 
 import { deleteBlock } from "@/app/schedule-actions";
 import { isDoneStatus } from "@/lib/config";
 import { useNow } from "@/lib/hooks";
-import { DEPARTMENT_COLORS, SPRINT_STATUSES, isClosedSprint, type DbBlock, type DbKind, type DbSprint, type DbTask } from "@/lib/db-types";
+import { DEPARTMENT_COLORS, SPRINT_STATUSES, isClosedSprint, type DbBlock, type DbKind, type DbSprint, type DbTask, type DbTaskPatch } from "@/lib/db-types";
 import { BlockPlanCard } from "../BlockPlan";
 import { cx, DueBadge, LevelBadge, PriorityPill, useMC } from "../ui";
 import { DateCell, EditableText, Pill, PickerCell, Popover } from "./cells";
@@ -31,6 +31,7 @@ import {
   type Group,
   type SprintRow,
 } from "./schema";
+import { PICK_HINT, pickProps, saveOnPick, useRowPicker } from "./selection";
 import { TaskTable } from "./TaskTable";
 
 // ---- Cells shared by every record table -------------------------------------------------------
@@ -343,9 +344,14 @@ function ColorPicker({ color, onChange }: { color: string; onChange: (c: string)
 // ---- Lists ------------------------------------------------------------------------------------
 
 /** Tasks as a straight to-do list: tick it off, see when it's due and where it belongs. */
-export function TaskList({ groups, grouped, selected }: { groups: Group<DbTask>[]; grouped: boolean; selected: Set<string>; setSelected: Dispatch<SetStateAction<Set<string>>> }) {
+export function TaskList({ groups, grouped, selected, setSelected }: { groups: Group<DbTask>[]; grouped: boolean; selected: Set<string>; setSelected: Dispatch<SetStateAction<Set<string>>> }) {
   const db = useDb();
   const { ctx } = db;
+  // Pick rows like the table: click, Shift for a range, Cmd with everything under it (./selection).
+  const flat = useMemo(() => groups.flatMap((g) => g.rows.map((t) => t.id)), [groups]);
+  const pickRow = useRowPicker({ tasks: db.data.tasks, flat, shownIds: flat, selected, setSelected });
+  const starts = groups.reduce<number[]>((a, g, i) => [...a, i ? a[i - 1] + groups[i - 1].rows.length : 0], []);
+  const group = selected.size > 1 ? [...selected] : null;
   const [name, setName] = useState("");
   const add = async (defaults: Partial<DbTask>) => {
     const n = name.trim();
@@ -361,7 +367,7 @@ export function TaskList({ groups, grouped, selected }: { groups: Group<DbTask>[
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Add a task, Enter to save" className="w-full bg-transparent text-sm outline-none placeholder:text-ink-3" />
         </form>
       )}
-      {groups.map((g) => (
+      {groups.map((g, gi) => (
         <section key={g.key} className="overflow-hidden rounded-2xl glass">
           {grouped && (
             <header className="flex items-center gap-2 border-b border-white/6 px-3 py-2">
@@ -370,17 +376,42 @@ export function TaskList({ groups, grouped, selected }: { groups: Group<DbTask>[
             </header>
           )}
           <ul>
-            {g.rows.map((t) => {
+            {g.rows.map((t, i) => {
               const done = isDoneStatus(t.status);
+              const on = selected.has(t.id);
+              const onPick = (shift: boolean, deep: boolean) => pickRow(t.id, starts[gi] + i, shift, deep);
+              const save = (patch: DbTaskPatch) => saveOnPick(db, t, group && on ? group : null, patch);
               return (
-                <li key={`${g.key}-${t.id}`} data-task-id={t.id} className={cx("group flex items-center gap-3 border-b border-white/5 px-3 py-2 last:border-0", selected.has(t.id) && "bg-primary/8")}>
+                <li
+                  key={`${g.key}-${t.id}`}
+                  data-task-id={t.id}
+                  {...pickProps(onPick)}
+                  className={cx("group flex items-center gap-3 border-b border-white/5 px-3 py-2 last:border-0", on && "bg-primary/10 shadow-[inset_2px_0_0_rgb(96_140_255)]")}
+                >
+                  {!db.readOnly && (
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={on}
+                      aria-label={on ? `Unselect ${t.name}` : `Select ${t.name}`}
+                      title={PICK_HINT}
+                      onClick={() => onPick(false, false)}
+                      className={cx(
+                        "-mr-1 grid size-4 shrink-0 place-items-center rounded-[5px] ring-1 transition",
+                        on ? "bg-primary text-white ring-primary" : "ring-primary/50 hover:ring-primary",
+                        !on && selected.size === 0 && "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+                      )}
+                    >
+                      {on && <Check className="size-3" strokeWidth={3} />}
+                    </button>
+                  )}
                   <button
                     type="button"
                     role="checkbox"
                     aria-checked={done}
                     aria-label={done ? `Mark ${t.name} not done` : `Mark ${t.name} done`}
                     disabled={db.readOnly}
-                    onClick={() => db.patchTasks([{ id: t.id, patch: { status: done ? "To Start" : "Done" } }])}
+                    onClick={() => save({ status: done ? "To Start" : "Done" })}
                     className={cx("grid size-5 shrink-0 place-items-center rounded-full ring-1", done ? "bg-success text-[#04210f] ring-success" : "ring-white/25 hover:ring-success/70")}
                   >
                     {done && <Check className="size-3" strokeWidth={3} />}
@@ -396,7 +427,7 @@ export function TaskList({ groups, grouped, selected }: { groups: Group<DbTask>[
                     <PriorityPill p={t.priority} />
                     {t.estMin !== null && <span className="text-[11px] text-ink-3">{fmtMin(t.estMin)}</span>}
                     {db.readOnly ? <DueBadge due={t.due?.slice(0, 10) ?? null} today={ctx.today} /> : (
-                      <div className="w-32"><DateCell label="Due date" value={t.due} overdue={!done && !!t.due && t.due.slice(0, 10) < ctx.today} onChange={(v) => db.patchTasks([{ id: t.id, patch: { due: v } }])} /></div>
+                      <div className="w-32"><DateCell label="Due date" value={t.due} overdue={!done && !!t.due && t.due.slice(0, 10) < ctx.today} onChange={(v) => save({ due: v })} /></div>
                     )}
                   </div>
                 </li>

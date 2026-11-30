@@ -1,5 +1,6 @@
 import "server-only";
 import { ALL_STATUSES, LEVELS, PRIORITIES } from "./config";
+import { cascadeChanges } from "./cascadeWrites";
 import { mcdbOrThrow } from "./db";
 import type { DbNewTask, DbTaskPatch } from "./db-types";
 import { createTask, fetchCurrentSprintId, updateTask } from "./neonStore";
@@ -123,8 +124,9 @@ export async function updateTasksChecked(changes: { id: string; patch: DbTaskPat
           ) SELECT 1 FROM up WHERE id = ${c.id} LIMIT 1`;
         if (loop.length) throw new Error("That would put a task under one of its own sub-items");
       }
-      await updateTask(c.id, c.patch);
     }
+    // A status change moves through the tree: closing and blocking go down, working goes up.
+    for (const c of [...clean, ...(await cascadeChanges(clean))]) await updateTask(c.id, c.patch);
     reflowSoon();
   }
 }

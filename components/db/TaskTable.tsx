@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type Dispatch, type DragEvent, type MouseEvent, type SetStateAction } from "react";
+import { useEffect, useMemo, useState, type Dispatch, type DragEvent, type SetStateAction } from "react";
 import { AlertTriangle, Check, ChevronDown, ChevronRight, GripVertical, Plus } from "lucide-react";
 import { CHILD_LEVEL, LEVELS, LEVEL_LABELS, PRIORITIES, isDoneStatus } from "@/lib/config";
 import { isClosedSprint, type DbTask, type DbTaskPatch } from "@/lib/db-types";
@@ -10,6 +10,7 @@ import { DateCell, EditableText, LengthCell, Pill, PickerCell, StatusPill, type 
 import { useDb } from "./DatabaseView";
 import { buildTree, fmtLength, groupDefaults, isBucket, isEmptyGroup, treeHue, type TreeItem, type TreeRow } from "./query";
 import { statusOptions, type Group } from "./schema";
+import { PICK_HINT, pickProps, saveOnPick, useRowPicker } from "./selection";
 
 type DbField = "name" | "status" | "department" | "sprint" | "priority" | "level" | "start" | "due" | "estMin" | "parent" | "createdAt" | "doneAt";
 
@@ -122,52 +123,9 @@ export function TaskTable({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groups, manual, nest, openRows, collapsed, ctx.taskById]);
 
-  // Everything under a row that this view shows, at any depth, open or closed (Cmd-click takes it).
-  const under = useMemo(() => {
-    const kids = new Map<string, string[]>();
-    for (const t of db.data.tasks) if (t.parentId) kids.set(t.parentId, [...(kids.get(t.parentId) ?? []), t.id]);
-    const shown = new Set(allIds);
-    return (id: string) => {
-      const out: string[] = [];
-      const seen = new Set([id]);
-      const walk = (p: string) => {
-        for (const k of kids.get(p) ?? []) {
-          if (seen.has(k)) continue;
-          seen.add(k);
-          if (shown.has(k)) out.push(k);
-          walk(k);
-        }
-      };
-      walk(id);
-      return out;
-    };
-  }, [db.data.tasks, allIds]);
-
-  // Click: that row only. Shift: every row from the last one clicked. Cmd/Ctrl: the row with
-  // everything under it. Cmd+Shift: the range, with everything under each row in it.
-  const [anchor, setAnchor] = useState<string | null>(null);
-  const pick = (id: string, idx: number, shift: boolean, deep: boolean) => {
-    const { flat } = layout;
-    let ids = [id];
-    let on = !selected.has(id);
-    const from = selected.size ? anchor : null; // after Clear, a Shift-click starts a new range here
-    if (shift && from) {
-      let a = -1;
-      flat.forEach((x, i) => { if (x === from && (a < 0 || Math.abs(i - idx) < Math.abs(a - idx))) a = i; });
-      if (a >= 0) {
-        ids = flat.slice(Math.min(a, idx), Math.max(a, idx) + 1);
-        // A range follows the row it starts from (ticked: tick them all; unticked: untick them all).
-        on = selected.has(from) || !selected.has(id);
-      }
-    }
-    if (deep) ids = [...ids, ...ids.flatMap(under)];
-    setAnchor(id);
-    setSelected((s) => {
-      const x = new Set(s);
-      for (const i of ids) if (on) x.add(i); else x.delete(i);
-      return x;
-    });
-  };
+  // Click, Shift, Cmd and Cmd+Shift picking (see ./selection).
+  const pickRow = useRowPicker({ tasks: db.data.tasks, flat: layout.flat, shownIds: allIds, selected, setSelected });
+  const pick = (id: string, idx: number, shift: boolean, deep: boolean) => pickRow(id, idx, shift, deep);
   const group = selected.size > 1 ? [...selected] : null;
 
   // Drop a row next to another of the same level to put it there (it moves under that row's
@@ -358,38 +316,6 @@ function Box({ checked, tone, label, title, onClick, disabled }: { checked: bool
   );
 }
 
-/**
- * One edit, spread over several tasks. Departments move by difference (what was added or removed
- * on the edited row, so each task keeps its others); a new parent skips the tasks that can't go
- * under it (the parent itself and everything above it); a length skips projects and missions with
- * work under them (theirs is the sum of that work).
- */
-export function spreadPatch(ids: string[], patch: DbTaskPatch, source: DbTask | null, tasks: DbTask[]) {
-  const byId = new Map(tasks.map((t) => [t.id, t]));
-  const skip = new Set<string>();
-  for (let cur = patch.parentId ?? null; cur && !skip.has(cur); cur = byId.get(cur)?.parentId ?? null) skip.add(cur);
-  if ("estMin" in patch) for (const t of tasks) if (t.parentId) skip.add(t.parentId);
-  const next = patch.departmentIds;
-  const added = source && next ? next.filter((d) => !source.departmentIds.includes(d)) : null;
-  const removed = source && next ? source.departmentIds.filter((d) => !next.includes(d)) : null;
-  return ids
-    .filter((id) => !skip.has(id))
-    .map((id) => {
-      if (!added || !removed) return { id, patch };
-      const had = byId.get(id)?.departmentIds ?? [];
-      return { id, patch: { ...patch, departmentIds: [...new Set([...had.filter((d) => !removed.includes(d)), ...added])] } };
-    });
-}
-
-/** A Shift or Cmd/Ctrl click anywhere on a row selects instead of editing (not while typing in a field). */
-function isPickClick(e: MouseEvent<HTMLElement>) {
-  if (!(e.shiftKey || e.metaKey || e.ctrlKey)) return false;
-  const t = e.target as HTMLElement;
-  if (!e.currentTarget.contains(t)) return false; // a menu opened from this row (it lives in a portal)
-  const typing = t === document.activeElement && (t.tagName === "TEXTAREA" || (t instanceof HTMLInputElement && t.type === "text"));
-  return !typing;
-}
-
 type Dnd = {
   dragging: boolean;
   hint: "before" | "after" | "inside" | null;
@@ -417,14 +343,7 @@ function Row({
   const db = useDb();
   const { data, lookup, readOnly } = db;
   const saveOne = (patch: DbTaskPatch) => !readOnly && db.patchTasks([{ id: task.id, patch }]);
-  const save = (patch: DbTaskPatch) => {
-    if (readOnly) return;
-    if (!group) return saveOne(patch);
-    const changes = spreadPatch(group, patch, task, data.tasks);
-    if (!changes.length) return;
-    db.patchTasks(changes);
-    db.flash(`Changed ${changes.length} of ${group.length} selected${changes.length < group.length ? " (the rest can't take it)" : ""}.`);
-  };
+  const save = (patch: DbTaskPatch) => saveOnPick(db, task, group, patch);
   const [adding, setAdding] = useState(false);
   const done = isDoneStatus(task.status);
   const today = new Date().toISOString().slice(0, 10);
@@ -514,13 +433,7 @@ function Row({
         title={context ? (done ? `${task.status}: shown because it still has open work under it` : "Shown so its sub-items keep their place") : undefined}
         onDragOver={dnd?.onOver}
         onDrop={dnd?.onDrop}
-        onMouseDownCapture={(e) => isPickClick(e) && e.preventDefault()}
-        onClickCapture={(e) => {
-          if (!isPickClick(e)) return;
-          e.preventDefault();
-          e.stopPropagation();
-          onPick(e.shiftKey, e.metaKey || e.ctrlKey);
-        }}
+        {...pickProps(onPick)}
         className={cx(
           "group border-b border-white/5 hover:bg-white/[0.03]",
           selected && "bg-primary/10 shadow-[inset_2px_0_0_rgb(96_140_255)]",
@@ -549,7 +462,7 @@ function Row({
           ) : (
             <span className="w-3.5 shrink-0" />
           )}
-          <Box checked={selected} tone="select" label={selected ? `Unselect ${task.name}` : `Select ${task.name}`} title="Shift-click for a range, ⌘-click to take everything under it too" onClick={() => onPick(false, false)} />
+          <Box checked={selected} tone="select" label={selected ? `Unselect ${task.name}` : `Select ${task.name}`} title={PICK_HINT} onClick={() => onPick(false, false)} />
           </div>
         </td>
         <td className="px-1 py-0.5">

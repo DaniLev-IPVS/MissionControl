@@ -10,6 +10,7 @@ import {
   updateDbTasks,
 } from "@/app/db-actions";
 import type { DbData, DbKind, DbNewTask, DbTask, DbTaskPatch, Filter } from "@/lib/db-types";
+import { cascadeStatus } from "@/lib/statusCascade";
 import { cx } from "../ui";
 import { makeLookup, type Lookup } from "./query";
 import { makeCtx, type Ctx as SchemaCtx } from "./schema";
@@ -122,16 +123,16 @@ export function DatabaseView({
 
   const patchTasks = useCallback(
     async (changes: { id: string; patch: DbTaskPatch }[]) => {
-      // Optimistic: show the change at once, put it back if the save fails.
-      setData((d) =>
-        d && {
-          ...d,
-          tasks: d.tasks.map((t) => {
-            const c = changes.find((x) => x.id === t.id);
-            return c ? ({ ...t, ...c.patch } as DbTask) : t;
-          }),
-        },
-      );
+      // Optimistic: show the change at once, put it back if the save fails. The server moves
+      // statuses through the tree; the same rules run here so that shows at once too.
+      setData((d) => {
+        if (!d) return d;
+        const moved = changes.filter((c) => c.patch.status).map((c) => ({ id: c.id, status: c.patch.status! }));
+        const extra = moved.length ? cascadeStatus(d.tasks, moved) : [];
+        const patchOf = new Map<string, DbTaskPatch>(extra.map((e) => [e.id, { status: e.status }]));
+        for (const c of changes) patchOf.set(c.id, { ...patchOf.get(c.id), ...c.patch });
+        return { ...d, tasks: d.tasks.map((t) => (patchOf.has(t.id) ? ({ ...t, ...patchOf.get(t.id) } as DbTask) : t)) };
+      });
       return (await act(updateDbTasks(changes))) !== null;
     },
     [act],

@@ -2,6 +2,7 @@ import "server-only";
 import { getCurrentSprintId } from "./board";
 import { ALL_STATUSES, FOCUS, LEVELS, PRIORITIES, USE_MOCK } from "./config";
 import { NEON_BOARD } from "./db";
+import { cascadeChanges } from "./cascadeWrites";
 import { saveDelegation } from "./delegation";
 import { saveFrame } from "./frames";
 import { mockCreate, mockUpdate } from "./mock";
@@ -131,6 +132,8 @@ export async function writeChanges(changes: Change[], creates: NewTask[]) {
     return { id: c.id, patch: cleanPatch(c.patch) };
   });
   const cleanCreates = creates.map(cleanNew);
+  // A status change moves through the tree: closing and blocking go down, working goes up.
+  if (NEON_BOARD && !USE_MOCK) cleanChanges.push(...(await cascadeChanges(cleanChanges)));
 
   const created: { tempId: string; id: string }[] = [];
   const sprintId = cleanCreates.length ? await getCurrentSprintId() : null;
