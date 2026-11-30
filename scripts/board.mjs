@@ -9,6 +9,7 @@
 //                    --focus today|main|dashboard|detour|none --order 2 --noise true --rename "New name"
 //   npm run board -- add "Name" --level task --parent "Mission" --dept Sales --due 2026-12-03 --focus today
 //   npm run board -- delete "Name"
+//   npm run board -- estimate                              AI guesses a length for every open task without one
 //   npm run board -- '{"update":[{"task":"Name","patch":{"status":"Done"}}]}'   any request as JSON
 //
 // Items go by id, exact name or a unique part of a name. Needs MC_SCREEN_TOKEN (.env.local).
@@ -24,7 +25,7 @@ const token = env.MC_SCREEN_TOKEN;
 
 const args = process.argv.slice(2);
 if (!args.length || args[0] === "--help") {
-  console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 15).join("\n").replace(/^\/\/ ?/gm, ""));
+  console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 16).join("\n").replace(/^\/\/ ?/gm, ""));
   process.exit(0);
 }
 if (!token) fail("MC_SCREEN_TOKEN isn't set. Put it in .env.local (same value as on Vercel).");
@@ -42,6 +43,7 @@ if (cmd === "list") {
   if (cmd.trim().startsWith("{")) body = JSON.parse(cmd);
   else if (["done", "blocked", "unblock", "main"].includes(cmd)) body = { do: rest.filter((x) => !x.startsWith("--")).map((task) => ({ op: cmd, task })) };
   else if (cmd === "delete") body = { delete: rest };
+  else if (cmd === "estimate") body = { estimate: "missing" };
   else if (cmd === "set") body = { update: [{ task: rest[0], patch: fields(rest.slice(1), true) }] };
   else if (cmd === "add") body = { create: [{ name: rest[0], ...fields(rest.slice(1), false) }] };
   else fail(`Unknown command "${cmd}". Use list, done, blocked, unblock, main, set, add or delete.`);

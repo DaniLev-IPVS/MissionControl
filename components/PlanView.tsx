@@ -23,6 +23,8 @@ import { commitPlan, currentOrder, draftTask, isBlocked, markBlocked, slotFor, u
 import { checkPlan } from "@/lib/days";
 import { useDictation } from "@/lib/hooks";
 import type { NewTask, Task, TreeTask } from "@/lib/types";
+import { lengthOf } from "@/lib/length";
+import { LengthCell } from "./db/cells";
 import { Haiku } from "./Haiku";
 import { Thinking } from "./Thinking";
 import { BoardBadge, DeptChip, DueBadge, LevelBadge, PriorityPill, cx, deptHue, markDone, useMC } from "./ui";
@@ -442,8 +444,14 @@ function TreeRow({
   matches: (t: Task) => boolean;
   openDetails: (id: string) => void;
 }) {
-  const { today } = useMC();
+  const { today, apply } = useMC();
   const kids = childrenOf(task.id).filter(matches);
+  // A project or mission lasts as long as the open work under it (unknown lengths count as 1h).
+  const rollup = (id: string): number => {
+    const open = childrenOf(id).filter((k) => !isDoneStatus(k.status));
+    return open.reduce((a, k) => a + (childrenOf(k.id).length ? rollup(k.id) : lengthOf(k.estMin)), 0);
+  };
+  const hasKids = childrenOf(task.id).length > 0;
   const isCollapsed = collapsed.has(task.id);
   const idx = inPlan.get(task.id);
   const planned = idx !== undefined;
@@ -511,6 +519,15 @@ function TreeRow({
             </span>
           )}
         </div>
+        {hasKids ? (
+            <span className="w-[4.5rem] px-1.5 text-right font-mono text-[11px] text-ink-3" title="All the open work under it">
+              {fmtSum(rollup(task.id))}
+            </span>
+          ) : (
+            <span className="w-[4.5rem]">
+              <LengthCell value={task.estMin} disabled={finished || task.board === "influity"} onChange={(m) => apply({ changes: [{ id: task.id, patch: { estMin: m } }], creates: [] })} />
+            </span>
+          )}
       </div>
       {!isCollapsed &&
         kids.map((k) => (
@@ -882,3 +899,5 @@ function PlannerChat({
     </section>
   );
 }
+
+const fmtSum = (m: number) => (m < 60 ? `${m}m` : m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m / 60}h`);

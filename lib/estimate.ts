@@ -3,6 +3,7 @@ import { z } from "zod";
 import { aiMode, generateJSON } from "./ai";
 import { isBlockedStatus } from "./config";
 import { mcdb, str } from "./db";
+import { LENGTH_STEPS, snapLength } from "./length";
 import { loadPlanTasks } from "./scheduler";
 import type { Task } from "./types";
 
@@ -22,7 +23,7 @@ export type EstimateSuggestion = {
 export type EstimateResult = { ok: boolean; suggestions: EstimateSuggestion[]; message?: string };
 
 const MAX_TASKS = 40;
-const clampMin = (m: number) => Math.min(480, Math.max(5, Math.round(m / 5) * 5));
+const clampMin = (m: number) => snapLength(m);
 
 const Answer = z.object({
   estimates: z.array(
@@ -45,13 +46,13 @@ function pathOf(t: Task, byId: Map<string, Task>) {
 }
 
 /** Suggested lengths for open tasks that have none. */
-export async function suggestEstimates(): Promise<EstimateResult> {
+export async function suggestEstimates(skip: string[] = []): Promise<EstimateResult> {
   if (!aiMode()) return { ok: false, suggestions: [], message: "AI isn't configured (no ANTHROPIC_API_KEY or AI Gateway), so lengths can't be suggested." };
   const { tasks } = await loadPlanTasks();
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const parents = new Set(tasks.map((t) => t.parentId).filter(Boolean));
   const missing = tasks
-    .filter((t) => !t.estMin && !parents.has(t.id) && !t.delegatedAt && !isBlockedStatus(t.status))
+    .filter((t) => !t.estMin && !parents.has(t.id) && !t.delegatedAt && !isBlockedStatus(t.status) && !skip.includes(t.id))
     .slice(0, MAX_TASKS);
   if (!missing.length) return { ok: true, suggestions: [], message: "Every plannable task already has a length." };
 
@@ -72,7 +73,8 @@ export async function suggestEstimates(): Promise<EstimateResult> {
 
   const system = [
     "You estimate how long tasks take for Dani, a founder who runs several companies.",
-    "For each task give the focused working time in minutes (between 5 and 480; round to 5) and a one-line reason.",
+    `For each task give the focused working time in minutes, one of: ${LENGTH_STEPS.join(", ")} (4 hours at most; longer work should be split), and a one-line reason.`,
+    "When you have no real idea: 15 for a short, simple task; 60 for a longer one. Dani adjusts them later.",
     "A task is one sitting of real work, not the waiting around it. Calls and quick admin are short; writing, building and research are longer.",
     "Match the scale of the examples: they are lengths Dani already set for his own tasks.",
     "Answer for every id given, with the id exactly as written.",
@@ -132,4 +134,55 @@ export async function saveEstimates(items: { taskId: string; minutes: number }[]
   }
   if (queries.length) await sql.transaction(queries);
   return { saved, skipped };
+}
+
+/** Estimate and save every open plannable task with no length, in batches. Returns how many. */
+export async function estimateAllMissing(maxRounds = 8): Promise<{ saved: number; message?: string }> {
+  let saved = 0;
+  const seen = new Set<string>();
+  for (let round = 0; round < maxRounds; round++) {
+    const r = await suggestEstimates([...seen]);
+    if (!r.ok) return { saved, message: r.message };
+    const fresh = r.suggestions.filter((s) => s.savable && !seen.has(s.taskId));
+    r.suggestions.forEach((s) => seen.add(s.taskId));
+    if (!fresh.length) break;
+    saved += (await saveEstimates(fresh)).saved.length;
+  }
+  return { saved };
+}
+
+/** New tasks get a length guess right after they're made (in the background). */
+export async function estimateTasks(ids: string[]) {
+  if (!ids.length || !aiMode()) return;
+  const sql = await mcdb();
+  if (!sql) return;
+  const rows = await sql`WITH RECURSIVE up AS (
+      SELECT t.id AS leaf, t.id, t.name, t.parent_id, 0 AS depth FROM mc_tasks t WHERE t.id = ANY(${ids}) AND t.est_min IS NULL AND t.deleted_at IS NULL
+      UNION ALL SELECT up.leaf, p.id, p.name, p.parent_id, up.depth + 1 FROM mc_tasks p JOIN up ON p.id = up.parent_id WHERE up.depth < 4
+    ) SELECT leaf, string_agg(name, ' › ' ORDER BY depth DESC) AS path FROM up GROUP BY leaf`;
+  if (!rows.length) return;
+  const examples = await sql`SELECT name, est_min FROM mc_tasks WHERE est_min IS NOT NULL AND est_min > 0 AND deleted_at IS NULL
+    ORDER BY est_by_ai, updated_at DESC LIMIT 30`;
+  try {
+    const answer = await generateJSON({
+      system: [
+        "You estimate how long tasks take for Dani, a founder who runs several companies.",
+        `Give the focused working time in minutes, one of: ${LENGTH_STEPS.join(", ")}, and a one-line reason.`,
+        "When you have no real idea: 15 for a short, simple task; 60 for a longer one.",
+        "Answer for every id given, with the id exactly as written.",
+      ].join("\n"),
+      messages: [{
+        role: "user",
+        content: ["Examples (task: minutes):", ...examples.map((e) => `- ${str(e.name)}: ${Number(e.est_min)}`), "", "Estimate these (id | where it sits):", ...rows.map((r) => `- ${str(r.leaf)} | ${str(r.path)}`)].join("\n"),
+      }],
+      schema: Answer,
+      fast: true,
+      effort: "low",
+    });
+    const want = new Set(rows.map((r) => str(r.leaf)));
+    const items = answer.estimates.filter((e) => want.has(e.id) && Number.isFinite(e.minutes)).map((e) => ({ taskId: e.id, minutes: e.minutes }));
+    if (items.length) await sql.transaction(items.map((i) => sql`UPDATE mc_tasks SET est_min = ${snapLength(i.minutes)}, est_by_ai = true WHERE id = ${i.taskId} AND est_min IS NULL`));
+  } catch (err) {
+    console.error("estimating new tasks failed", err);
+  }
 }

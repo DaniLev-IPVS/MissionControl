@@ -90,6 +90,7 @@ export type TaskPatch = Partial<
     | "status"
     | "priority"
     | "due"
+    | "estMin"
     | "focus"
     | "focusOrder"
     | "noise"

@@ -37,6 +37,8 @@ import type { EstimateSuggestion } from "@/lib/estimate";
 import { useNow } from "@/lib/hooks";
 import { dayInZone, shiftDay, weekdayOf, WEEKDAYS, zonedInstant, type DayHours, type SchedulerSettings } from "@/lib/schedule";
 import type { ScheduleSummary, WeekBlock, WeekData, WeekSlot, WeekTask } from "@/lib/scheduler";
+import type { Span } from "@/lib/spans";
+import { done } from "@/lib/flow";
 import { useLiveScreen } from "@/lib/liveScreen";
 import { cx, deptHue, Modal, Switch, useMC } from "./ui";
 
@@ -150,7 +152,7 @@ function Step({
 
 /** `docked`: shown in the side panel next to a database, so one day at a time on an hour grid. */
 export function CalendarView({ docked = false }: { docked?: boolean } = {}) {
-  const { board, today, taskById, openDetails } = useMC();
+  const { board, today, taskById, openDetails, tasks, apply } = useMC();
   const [start, setStart] = useState(() => mondayOf(today));
   const [data, setData] = useState<WeekData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -246,6 +248,16 @@ export function CalendarView({ docked = false }: { docked?: boolean } = {}) {
 
   const deptOf = (taskId: string) => taskById(taskId)?.departmentIds[0] ?? null;
   const deptName = (id: string) => board.departments.find((d) => d.id === id)?.name ?? "Department";
+  // A slot's box: ticks the task off the board's way (sub-items too), or reopens a finished one.
+  const isDone = (taskId: string) => !taskById(taskId);
+  const toggleDone = async (s: WeekSlot) => {
+    const t = taskById(s.taskId);
+    const ok = t
+      ? await apply(done(tasks, t, today))
+      : await apply({ changes: [{ id: s.taskId, patch: { status: "To Start", doneAt: null, doneAs: null } }], creates: [] });
+    if (ok) setNote({ tone: "ok", text: t ? `Done: ${s.taskName}` : `Reopened: ${s.taskName}` });
+    void load();
+  };
 
   if (error && !data) return <div className="rounded-3xl p-5 text-sm text-danger-hi glass">Couldn&apos;t load the calendar: {error}</div>;
   if (!data) return <div className="rounded-3xl p-5 text-sm text-ink-3 glass">Loading the calendar…</div>;
@@ -391,6 +403,7 @@ export function CalendarView({ docked = false }: { docked?: boolean } = {}) {
               </button>
             ))}
           </div>
+          <SpanLane spans={data.spans} days={[shownDay]} today={today} onOpen={openDetails} deptHueOf={(t) => (t.departmentIds[0] ? deptHue(t.departmentIds[0]) : 265)} />
           <div className="overflow-hidden rounded-[22px] glass">
             <div ref={scroller} className="scroll-thin relative max-h-[calc(100dvh-20rem)] overflow-y-auto">
               <div className="grid grid-cols-[3.25rem_minmax(0,1fr)]" style={{ height: 24 * HOUR_PX }}>
@@ -412,6 +425,8 @@ export function CalendarView({ docked = false }: { docked?: boolean } = {}) {
                   onBlock={(b) => setDialog({ kind: "block", block: b, day: shownDay })}
                   onSlot={(sl) => setDialog({ kind: "slot", slot: sl })}
                   onPin={(sl) => act(`pin-${sl.id}`, () => pinSlot(sl.id, !sl.pinned), () => (sl.pinned ? "Unpinned: the planner may move it again." : "Pinned where it is."))}
+                  isDone={isDone}
+                  onDone={toggleDone}
                 />
               </div>
             </div>
@@ -434,6 +449,7 @@ export function CalendarView({ docked = false }: { docked?: boolean } = {}) {
             );
           })}
         </div>
+        <SpanLane spans={data.spans} days={days} today={today} onOpen={openDetails} deptHueOf={(t) => (t.departmentIds[0] ? deptHue(t.departmentIds[0]) : 265)} week />
         <div ref={docked ? undefined : scroller} className="scroll-thin relative max-h-[min(70dvh,720px)] overflow-y-auto">
           <div className="grid grid-cols-[3.25rem_repeat(7,minmax(0,1fr))]" style={{ height: 24 * HOUR_PX }}>
             <div className="relative">
@@ -456,6 +472,8 @@ export function CalendarView({ docked = false }: { docked?: boolean } = {}) {
                 onBlock={(b) => setDialog({ kind: "block", block: b, day: d })}
                 onSlot={(s) => setDialog({ kind: "slot", slot: s })}
                 onPin={(s) => act(`pin-${s.id}`, () => pinSlot(s.id, !s.pinned), () => (s.pinned ? "Unpinned: the planner may move it again." : "Pinned where it is."))}
+                isDone={isDone}
+                onDone={toggleDone}
               />
             ))}
           </div>
@@ -481,6 +499,7 @@ export function CalendarView({ docked = false }: { docked?: boolean } = {}) {
             </button>
           ))}
         </div>
+        <SpanLane spans={data.spans} days={[shownDay]} today={today} onOpen={openDetails} deptHueOf={(t) => (t.departmentIds[0] ? deptHue(t.departmentIds[0]) : 265)} />
         <DayList
           day={shownDay}
           data={data}
@@ -489,6 +508,8 @@ export function CalendarView({ docked = false }: { docked?: boolean } = {}) {
           blockLabel={blockLabel}
           onBlock={(b) => setDialog({ kind: "block", block: b, day: shownDay })}
           onSlot={(s) => setDialog({ kind: "slot", slot: s })}
+          isDone={isDone}
+          onDone={toggleDone}
         />
       </section>
 
@@ -627,6 +648,8 @@ function DayColumn({
   onBlock,
   onSlot,
   onPin,
+  isDone,
+  onDone,
 }: {
   day: string;
   data: WeekData;
@@ -638,6 +661,8 @@ function DayColumn({
   onBlock: (b: WeekBlock) => void;
   onSlot: (s: WeekSlot) => void;
   onPin: (s: WeekSlot) => void;
+  isDone: (taskId: string) => boolean;
+  onDone: (s: WeekSlot) => void;
 }) {
   const hours = data.settings.hours[weekdayOf(day)];
   const work = hours ? { top: Number(hours.start.slice(0, 2)) * 60 + Number(hours.start.slice(3)), bottom: Number(hours.end.slice(0, 2)) * 60 + Number(hours.end.slice(3)) } : null;
@@ -724,7 +749,8 @@ function DayColumn({
             )}
             style={{ ...style, background: `hsl(${hue} 45% 22% / 0.92)`, borderColor: `hsl(${hue} 85% 65%)` }}
           >
-            <button onClick={() => onSlot(s)} className="block size-full px-1.5 py-0.5 pr-6 text-left" title={`${s.taskName} · ${fmtTime(s.start, tz)}–${fmtTime(s.end, tz)} · ${fmtLen(len)}`}>
+            <DoneBox done={isDone(s.taskId)} name={s.taskName} onClick={() => onDone(s)} className="absolute left-1 top-1" />
+            <button onClick={() => onSlot(s)} className={cx("block size-full py-0.5 pl-6 pr-6 text-left", isDone(s.taskId) && "line-through decoration-ink-3")} title={`${s.taskName} · ${fmtTime(s.start, tz)}–${fmtTime(s.end, tz)} · ${fmtLen(len)}`}>
               <span className={cx("flex items-start gap-1 text-[11px] font-semibold leading-tight text-ink", short ? "truncate" : "line-clamp-2")}>
                 {s.atRisk && <AlertTriangle className="mt-px size-3 shrink-0 text-warning" aria-label="At risk" />}
                 <span className={short ? "truncate" : ""}>{s.taskName}</span>
@@ -767,6 +793,8 @@ function DayList({
   blockLabel,
   onBlock,
   onSlot,
+  isDone,
+  onDone,
 }: {
   day: string;
   data: WeekData;
@@ -775,6 +803,8 @@ function DayList({
   blockLabel: (b: WeekBlock) => string;
   onBlock: (b: WeekBlock) => void;
   onSlot: (s: WeekSlot) => void;
+  isDone: (taskId: string) => boolean;
+  onDone: (s: WeekSlot) => void;
 }) {
   type Row = { at: number; key: string; node: React.ReactNode };
   const rows: Row[] = [];
@@ -820,10 +850,12 @@ function DayList({
       at: Date.parse(s.start),
       key: `s-${s.id}`,
       node: (
+        <div className="flex items-center gap-2">
+        <DoneBox done={isDone(s.taskId)} name={s.taskName} onClick={() => onDone(s)} big />
         <button
           onClick={() => onSlot(s)}
           data-task-id={s.taskId}
-          className={cx("flex w-full items-center gap-3 rounded-2xl border-l-[3px] px-3 py-2.5 text-left glass", s.inProgress && "ring-1 ring-primary-hi/60")}
+          className={cx("flex min-w-0 flex-1 items-center gap-3 rounded-2xl border-l-[3px] px-3 py-2.5 text-left glass", s.inProgress && "ring-1 ring-primary-hi/60", isDone(s.taskId) && "opacity-60")}
           style={{ borderLeftColor: `hsl(${hue} 85% 65%)` }}
         >
           <span className="w-16 shrink-0 font-mono text-[11px] text-ink-3">{fmtTime(s.start, tz)}</span>
@@ -836,6 +868,7 @@ function DayList({
           </span>
           {s.pinned && <Pin className="size-3.5 shrink-0 text-primary-hi" fill="currentColor" aria-label="Pinned" />}
         </button>
+        </div>
       ),
     });
   }
@@ -850,6 +883,171 @@ function DayList({
 }
 
 // ---- Small pieces ---------------------------------------------------------------------------------------------
+
+/** A task's done box on the calendar. */
+function DoneBox({ done: isDone, name, onClick, className, big = false }: { done: boolean; name: string; onClick: () => void; className?: string; big?: boolean }) {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={isDone}
+      aria-label={isDone ? `Reopen ${name}` : `Mark ${name} done`}
+      title={isDone ? "Done. Click to reopen." : "Mark done"}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+      className={cx(
+        "z-[1] grid shrink-0 place-items-center rounded-[5px] ring-1 transition-colors",
+        big ? "size-5" : "size-4",
+        isDone ? "bg-success text-[#04210f] ring-success" : "bg-black/20 ring-white/40 hover:ring-success",
+        className,
+      )}
+    >
+      {isDone && <Check className={big ? "size-3.5" : "size-3"} strokeWidth={3} />}
+    </button>
+  );
+}
+
+const LANE_KEY = "mc.calendar.lane";
+
+/**
+ * Missions (over days) and projects (over weeks) above the hours: tasks sit inside a day, the
+ * work they belong to spans it. Drag the bottom edge to give it more or less room.
+ */
+function SpanLane({
+  spans,
+  days,
+  today,
+  onOpen,
+  deptHueOf,
+  week = false,
+}: {
+  spans: Span[];
+  days: string[];
+  today: string;
+  onOpen: (id: string) => void;
+  deptHueOf: (s: Span) => number;
+  week?: boolean;
+}) {
+  const [height, setHeight] = useState(76);
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const v = Number(localStorage.getItem(LANE_KEY));
+      if (v >= 24 && v <= 360) setHeight(v);
+    }, 0);
+    return () => clearTimeout(t);
+  }, []);
+  const first = days[0];
+  const last = days[days.length - 1];
+  const shown = spans.filter((s) => s.end >= first && s.start <= last);
+  if (!shown.length) return null;
+
+  const drag = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const y0 = e.clientY;
+    const h0 = height;
+    let h = h0;
+    const move = (ev: PointerEvent) => {
+      h = Math.max(24, Math.min(360, h0 + ev.clientY - y0));
+      setHeight(h);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      localStorage.setItem(LANE_KEY, String(Math.round(h)));
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
+  // Rows: projects first (thin), then missions, packed so bars don't overlap.
+  const pack = (list: Span[]) => {
+    const rows: string[] = [];
+    return list
+      .sort((a, b) => a.start.localeCompare(b.start) || b.end.localeCompare(a.end))
+      .map((s) => {
+        let r = rows.findIndex((end) => end < s.start);
+        if (r < 0) r = rows.push(s.end) - 1;
+        else rows[r] = s.end;
+        return { s, r };
+      });
+  };
+  const projects = pack(shown.filter((s) => s.level === "project"));
+  const missions = pack(shown.filter((s) => s.level === "mission"));
+  const pRows = projects.reduce((a, x) => Math.max(a, x.r + 1), 0);
+  const fmtH = (m: number) => (m < 60 ? `${m}m` : `${Math.round((m / 60) * 10) / 10}h`);
+  const dayCount = (s: Span) => Math.round((Date.parse(`${s.end}T12:00:00Z`) - Date.parse(`${s.start}T12:00:00Z`)) / 864e5) + 1;
+  const dayN = (s: Span) => Math.round((Date.parse(`${(days.includes(today) ? today : first)}T12:00:00Z`) - Date.parse(`${s.start}T12:00:00Z`)) / 864e5) + 1;
+
+  const bar = ({ s, r }: { s: Span; r: number }) => {
+    const hue = deptHueOf(s);
+    const si = Math.max(0, days.indexOf(s.start < first ? first : s.start));
+    const ei = days.indexOf(s.end > last ? last : s.end);
+    const isProject = s.level === "project";
+    const title = `${isProject ? "Project" : "Mission"}: ${s.name} · ${s.start === s.end ? s.start : `${s.start} → ${s.end}`} · ${fmtH(s.minutes)} of work left`;
+    return (
+      <button
+        key={s.id}
+        type="button"
+        onClick={() => onOpen(s.id)}
+        title={title}
+        className={cx(
+          "flex min-w-0 items-center gap-1.5 overflow-hidden text-left",
+          isProject ? "h-[18px] rounded px-1.5 text-[10px] font-semibold uppercase tracking-wide text-ink-2" : "h-6 rounded-md border-l-[3px] px-1.5 text-[11.5px] font-semibold text-ink",
+          s.start < first && "rounded-l-none",
+          s.end > last && "rounded-r-none",
+        )}
+        style={{
+          gridColumn: week ? `${si + 2} / ${ei + 3}` : "2 / 3",
+          gridRow: isProject ? r + 1 : pRows + r + 1,
+          background: isProject ? `hsl(${hue} 60% 55% / 0.16)` : `hsl(${hue} 45% 24% / 0.95)`,
+          borderColor: `hsl(${hue} 85% 65%)`,
+        }}
+      >
+        <span className="truncate">{s.name}</span>
+        {!isProject && (
+          <span className="shrink-0 font-normal text-[10px] text-ink-3">
+            {fmtH(s.minutes)}
+            {!week && dayCount(s) > 1 ? ` · day ${Math.max(1, Math.min(dayCount(s), dayN(s)))} of ${dayCount(s)}` : ""}
+          </span>
+        )}
+      </button>
+    );
+  };
+
+  return (
+    <div className={cx(!week && "overflow-hidden rounded-[22px] glass", week && "border-b border-white/8")}>
+      <div className="scroll-thin overflow-y-auto" style={{ height }}>
+        <div
+          className="grid gap-x-1 gap-y-1 py-1.5 pr-1.5"
+          style={{ gridTemplateColumns: week ? "3.25rem repeat(7, minmax(0, 1fr))" : "3.25rem minmax(0, 1fr)", gridAutoRows: "min-content" }}
+        >
+          <span className="col-start-1 row-start-1 self-center pr-2 text-right text-[9.5px] font-semibold uppercase tracking-wide text-ink-3">
+            {pRows ? "Projects" : "Missions"}
+          </span>
+          {pRows > 0 && missions.length > 0 && (
+            <span className="col-start-1 self-center pr-2 text-right text-[9.5px] font-semibold uppercase tracking-wide text-ink-3" style={{ gridRow: pRows + 1 }}>
+              Missions
+            </span>
+          )}
+          {projects.map(bar)}
+          {missions.map(bar)}
+        </div>
+      </div>
+      <div
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Drag to resize the missions row"
+        title="Drag to give missions more or less room"
+        onPointerDown={drag}
+        className="flex h-2.5 cursor-row-resize touch-none items-center justify-center border-t border-white/6 hover:bg-white/5"
+      >
+        <span className="h-0.5 w-8 rounded-full bg-white/20" />
+      </div>
+    </div>
+  );
+}
 
 function TaskRow({ task, onOpen, children }: { task: WeekTask | null; onOpen: () => void; children?: React.ReactNode }) {
   if (!task) return null;

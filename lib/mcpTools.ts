@@ -197,6 +197,14 @@ export const TOOLS: Tool[] = [
     run: async (a) => result(await runTaskRequest({ delete: [String(a.task ?? "")] })),
   },
   {
+    name: "fill_missing_lengths",
+    title: "Guess missing lengths",
+    description: "The AI guesses a length (5 minutes to 4 hours) for every open task that has none, and saves it. Dani adjusts them later.",
+    inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    run: async () => result(await runTaskRequest({ estimate: "missing" })),
+  },
+  {
     name: "list_departments_and_sprints",
     title: "Departments and sprints",
     description: "Every department (company or area) and sprint (two-week periods: Current, Next, Future; Last and Past are closed).",

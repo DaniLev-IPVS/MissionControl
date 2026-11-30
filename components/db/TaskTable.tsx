@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useState, type Dispatch, type DragEvent, type SetStateAction } from "react";
-import { AlertTriangle, Check, ChevronDown, ChevronRight, GripVertical, Plus, Sparkles } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ChevronRight, GripVertical, Plus } from "lucide-react";
 import { CHILD_LEVEL, LEVELS, LEVEL_LABELS, PRIORITIES, isDoneStatus } from "@/lib/config";
 import { isClosedSprint, type DbTask } from "@/lib/db-types";
+import { lengthOf } from "@/lib/length";
 import { cx, LevelBadge, PriorityPill } from "../ui";
-import { DateCell, EditableText, Pill, PickerCell, StatusPill, type Option } from "./cells";
+import { DateCell, EditableText, LengthCell, Pill, PickerCell, StatusPill, type Option } from "./cells";
 import { useDb } from "./DatabaseView";
-import { buildTree, fmtLength, groupDefaults, isBucket, isEmptyGroup, parseLength, treeHue, type TreeItem, type TreeRow } from "./query";
+import { buildTree, fmtLength, groupDefaults, isBucket, isEmptyGroup, treeHue, type TreeItem, type TreeRow } from "./query";
 import { statusOptions, type Group } from "./schema";
 
 type DbField = "name" | "status" | "department" | "sprint" | "priority" | "level" | "due" | "estMin" | "parent" | "createdAt" | "doneAt";
@@ -364,12 +365,15 @@ function Row({
       case "due":
         return <DateCell label="Due date" value={task.due} overdue={!done && !!task.due && task.due.slice(0, 10) < today} onChange={(v) => save({ due: v })} />;
       case "estMin":
+        if (childCount > 0)
+          return (
+            <span className="block px-1.5 font-mono text-[12px] text-ink-3" title="All the open work under it (unknown lengths count as 1h)">
+              {fmtLength(rollupMinutes(data.tasks, task.id))}
+            </span>
+          );
         return (
-          <div className="flex items-center">
-            <EditableText label="Length" inputMode="text" placeholder="–" value={fmtLength(task.estMin)} className="text-[12.5px]"
-              onSave={(v) => { const m = parseLength(v); if (m === null || !Number.isNaN(m)) save({ estMin: m }); else db.flash("Length looks like 45m, 1h 30m or 90."); }} />
-            {task.estByAi && task.estMin !== null && <span title="Estimated by AI"><Sparkles className="size-3 shrink-0 text-known" /></span>}
-          </div>
+          <LengthCell value={task.estMin} byAi={task.estByAi} disabled={readOnly} onChange={(m) => save({ estMin: m })}
+            onTooLong={() => db.flash("Over 4 hours: set to 4h. Split it into smaller tasks.")} />
         );
       case "parent": {
         const p = task.parentId ? lookup.tasks.get(task.parentId) : null;
@@ -530,4 +534,18 @@ function NewRow({ colSpan, defaults, autoOpen = false, indent = 0, onDone }: { c
       </td>
     </tr>
   );
+}
+
+// A project's or mission's length: its open leaf tasks added up (unknown lengths count as 1h).
+const rollupCache = new WeakMap<DbTask[], Map<string, DbTask[]>>();
+function rollupMinutes(tasks: DbTask[], id: string): number {
+  let kids = rollupCache.get(tasks);
+  if (!kids) {
+    kids = new Map();
+    for (const t of tasks) if (t.parentId && !isDoneStatus(t.status)) (kids.get(t.parentId) ?? kids.set(t.parentId, []).get(t.parentId)!).push(t);
+    rollupCache.set(tasks, kids);
+  }
+  const walk = (x: string, depth: number): number =>
+    (kids!.get(x) ?? []).reduce((a, k) => a + (depth < 6 && kids!.get(k.id)?.length ? walk(k.id, depth + 1) : lengthOf(k.estMin)), 0);
+  return walk(id, 0);
 }

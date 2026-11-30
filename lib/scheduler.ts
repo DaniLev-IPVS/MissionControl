@@ -1,6 +1,8 @@
 import "server-only";
 import { after } from "next/server";
 import { isBlockedStatus, USE_MOCK } from "./config";
+import { lengthOf } from "./length";
+import { computeSpans, type Span } from "./spans";
 import { getSetting, iso, mcdb, setSetting, str, strOrNull, type Row } from "./db";
 import { getDelegations } from "./delegation";
 import { getFrames } from "./frames";
@@ -75,7 +77,8 @@ export async function loadPlanTasks(): Promise<{ tasks: Task[]; warnings: string
 export const toPlanTask = (t: Task): PlanTask => ({
   id: t.id,
   name: t.name,
-  estMin: t.estMin,
+  // No length yet: plan it as an hour (the AI fills real guesses in; you adjust them).
+  estMin: lengthOf(t.estMin),
   due: t.due,
   priority: t.priority,
   departmentIds: t.departmentIds,
@@ -559,6 +562,8 @@ export type WeekData = {
   noLength: WeekTask[];
   /** Tasks with a length that didn't fit inside the horizon (from the last plan). */
   noRoom: (Unscheduled & { task: WeekTask | null })[];
+  /** Missions (over days) and projects (over weeks) that touch these 7 days. */
+  spans: Span[];
   warnings: string[];
 };
 
@@ -593,7 +598,7 @@ export async function getWeek(start: string, tasks: Task[]): Promise<WeekData> {
   if (!sql) {
     return {
       start, days, timeZone: tz, now: new Date().toISOString(), settings, google, database: false, busy: [], blocks: [], slots: [],
-      lastPlanAt: null, atRisk: [], noLength, noRoom: [], warnings: ["The scheduler needs the database (DATABASE_URL is missing)."],
+      lastPlanAt: null, atRisk: [], noLength, noRoom: [], spans: [], warnings: ["The scheduler needs the database (DATABASE_URL is missing)."],
     };
   }
 
@@ -624,6 +629,12 @@ export async function getWeek(start: string, tasks: Task[]): Promise<WeekData> {
     }
   }
 
+  let spans: Span[] = [];
+  try {
+    spans = await computeSpans(sql as never, tasks, settings, days[0], days[6], dayInZone(Date.now(), tz));
+  } catch (err) {
+    warnings.push(`Couldn't work out the missions: ${err instanceof Error ? err.message : String(err)}`);
+  }
   const risky = new Set((last?.atRisk ?? []).map((a) => a.taskId));
   const now = Date.now();
   return {
@@ -655,6 +666,7 @@ export async function getWeek(start: string, tasks: Task[]): Promise<WeekData> {
     noRoom: (last?.unscheduled ?? [])
       .filter((u) => u.reason === "no-room" && byId.has(u.taskId))
       .map((u) => ({ ...u, task: toWeekTask(byId.get(u.taskId)!) })),
+    spans,
     warnings,
   };
 }

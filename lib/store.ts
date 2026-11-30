@@ -73,7 +73,9 @@ export async function updateTask(id: string, patch: TaskPatch): Promise<string |
     await neon.updateTask(id, patch);
     return null;
   }
-  return notion.updateTaskInNotion(id, patch);
+  const { estMin, ...rest } = patch;
+  if (!Object.keys(rest).length) return estMin !== undefined ? "Influity tasks keep their length in Notion: set it there." : null;
+  return notion.updateTaskInNotion(id, rest);
 }
 
 /** New tasks go where their parent lives (a split on an Influity task stays on Influity). */

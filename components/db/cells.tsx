@@ -2,7 +2,8 @@
 
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, Search, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Search, Sparkles, X } from "lucide-react";
+import { LENGTH_STEPS, MAX_LENGTH, snapLength, stepDown, stepUp } from "@/lib/length";
 import { cx } from "../ui";
 import { COLOR_HEX, statusColor } from "./query";
 
@@ -336,3 +337,83 @@ export function DateCell({ value, onChange, label, overdue }: { value: string | 
     </div>
   );
 }
+
+/**
+ * A task's length: the time, with up/down buttons that move one step (5m … 4h). The buttons
+ * show on hover, or when the cell is tapped on a phone; tap or click the time to type one.
+ */
+export function LengthCell({
+  value,
+  byAi = false,
+  onChange,
+  onTooLong,
+  disabled = false,
+}: {
+  value: number | null;
+  byAi?: boolean;
+  onChange: (min: number | null) => void;
+  onTooLong?: () => void;
+  disabled?: boolean;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const commit = () => {
+    setEditing(false);
+    const v = draft.trim().toLowerCase();
+    if (!v) return onChange(null);
+    const hm = v.match(/^(\d+(?:\.\d+)?)\s*h(?:\s*(\d+)\s*m?)?$/);
+    const m = hm ? Math.round(Number(hm[1]) * 60 + (hm[2] ? Number(hm[2]) : 0)) : v.match(/^\d+\s*m?$/) ? parseInt(v, 10) : NaN;
+    if (!Number.isFinite(m) || m <= 0) return;
+    if (m > MAX_LENGTH) onTooLong?.();
+    onChange(snapLength(Math.min(m, MAX_LENGTH)));
+  };
+  if (editing)
+    return (
+      <input
+        autoFocus
+        aria-label="Length"
+        value={draft}
+        placeholder="45m, 1h 30m"
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit();
+          if (e.key === "Escape") setEditing(false);
+          if (e.key === "ArrowUp") { e.preventDefault(); onChange(stepUp(value)); setEditing(false); }
+          if (e.key === "ArrowDown") { e.preventDefault(); onChange(stepDown(value)); setEditing(false); }
+        }}
+        className="min-h-7 w-full rounded-md bg-white/10 px-1.5 py-1 text-[12.5px] outline-none ring-1 ring-primary/50"
+      />
+    );
+  const arrow = "grid h-3.5 w-4 place-items-center rounded text-ink-3 hover:bg-white/12 hover:text-ink disabled:opacity-30";
+  return (
+    <div tabIndex={-1} className="group/len flex min-h-7 items-center gap-0.5 rounded-md outline-none focus-within:bg-white/6 hover:bg-white/6">
+      <button
+        type="button"
+        disabled={disabled}
+        aria-label={`Length ${value ? fmtLen(value) : "not set"}, change it`}
+        onClick={() => {
+          setDraft(value ? fmtLen(value) : "");
+          setEditing(true);
+        }}
+        className={cx("min-w-0 flex-1 truncate px-1.5 py-1 text-left text-[12.5px]", !value && "text-ink-3/60")}
+        title={value ? (byAi ? "Estimated by AI" : undefined) : "No length yet: counts as 1h"}
+      >
+        {value ? fmtLen(value) : "1h?"}
+      </button>
+      {byAi && value !== null && <Sparkles className="size-3 shrink-0 text-known" aria-label="Estimated by AI" />}
+      {!disabled && (
+        <span className="flex flex-col opacity-0 transition-opacity focus-within:opacity-100 group-focus-within/len:opacity-100 group-hover/len:opacity-100">
+          <button type="button" aria-label="Longer" className={arrow} disabled={value === MAX_LENGTH} onClick={() => onChange(stepUp(value))}>
+            <ChevronUp className="size-3" />
+          </button>
+          <button type="button" aria-label="Shorter" className={arrow} disabled={value === LENGTH_STEPS[0]} onClick={() => onChange(stepDown(value))}>
+            <ChevronDown className="size-3" />
+          </button>
+        </span>
+      )}
+    </div>
+  );
+}
+
+const fmtLen = (m: number) => (m < 60 ? `${m}m` : m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m / 60}h`);

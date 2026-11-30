@@ -3,6 +3,7 @@ import { ALL_STATUSES, LEVELS, PRIORITIES } from "./config";
 import { mcdbOrThrow } from "./db";
 import type { DbNewTask, DbTaskPatch } from "./db-types";
 import { createTask, fetchCurrentSprintId, updateTask } from "./neonStore";
+import { snapLength } from "./length";
 import { reflowSoon } from "./scheduler";
 
 // Checked writes for the task database (levels, closed sprints, loops), shared by the Database
@@ -45,8 +46,8 @@ export function cleanTaskPatch(p: DbTaskPatch): DbTaskPatch {
     c.due = p.due;
   }
   if (p.estMin !== undefined) {
-    if (p.estMin !== null && (!Number.isFinite(p.estMin) || p.estMin < 0 || p.estMin > 100000)) throw new Error("Bad length");
-    c.estMin = p.estMin === null ? null : Math.round(p.estMin);
+    if (p.estMin !== null && (!Number.isFinite(p.estMin) || p.estMin <= 0 || p.estMin > 240)) throw new Error("Bad length (5 minutes to 4 hours)");
+    c.estMin = p.estMin === null ? null : snapLength(p.estMin);
     c.estByAi = false;
   }
   if (p.parentId !== undefined) c.parentId = idOrNull(p.parentId, "parent");

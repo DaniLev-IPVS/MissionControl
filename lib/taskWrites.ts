@@ -8,6 +8,7 @@ import { mockCreate, mockUpdate } from "./mock";
 import { reflowSoon } from "./scheduler";
 import { createTask, updateTask } from "./store";
 import type { Change, NewTask, TaskPatch } from "./types";
+import { snapLength } from "./length";
 
 // Validation and the write path for board edits, shared by the server actions (the site) and
 // /api/tasks (Claude Code and scripts). Everything from outside is checked here.
@@ -35,6 +36,10 @@ export function cleanPatch(p: TaskPatch): TaskPatch {
   if (p.due !== undefined) {
     if (p.due !== null && !DAY.test(p.due)) throw new Error("Bad date");
     c.due = p.due;
+  }
+  if (p.estMin !== undefined) {
+    if (p.estMin !== null && (!Number.isFinite(p.estMin) || p.estMin <= 0 || p.estMin > 240)) throw new Error("Bad length (5 minutes to 4 hours)");
+    c.estMin = p.estMin === null ? null : snapLength(p.estMin);
   }
   if (p.focus !== undefined) {
     if (p.focus !== null && !oneOf(FOCUS, p.focus)) throw new Error("Bad focus");

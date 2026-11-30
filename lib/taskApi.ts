@@ -20,6 +20,8 @@ export type TaskRequest = {
   update?: { task: Ref; patch: Record<string, unknown> }[];
   create?: Record<string, unknown>[];
   delete?: Ref[];
+  /** "missing": the AI guesses a length for every open task that has none, and saves it. */
+  estimate?: "missing";
 };
 export type TaskResult = { ok: boolean; done: string[]; errors: string[] };
 
@@ -181,6 +183,17 @@ export async function runTaskRequest(body: TaskRequest): Promise<TaskResult> {
         done.push(`created: ${nt.name} (${made.id})`);
       } catch (err) {
         errors.push(`create ${String(c.name ?? "")}: ${msg(err)}`);
+      }
+    }
+
+    if (body.estimate === "missing") {
+      try {
+        const { estimateAllMissing } = await import("./estimate");
+        const r = await estimateAllMissing();
+        done.push(`estimated ${r.saved} task length${r.saved === 1 ? "" : "s"}`);
+        if (r.message) errors.push(r.message);
+      } catch (err) {
+        errors.push(`estimate: ${msg(err)}`);
       }
     }
 

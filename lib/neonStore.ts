@@ -1,4 +1,5 @@
 import "server-only";
+import { after } from "next/server";
 import { focusFromNotion, FOCUS_NOTION, LEVELS, type Focus, type Level } from "./config";
 import { dayOrNull, iso, mcdb, mcdbOrThrow, numOrNull, str, strOrNull, type Row } from "./db";
 import type { DbDepartment, DbNewTask, DbSprint, DbTask, DbTaskPatch, SprintStatus } from "./db-types";
@@ -228,6 +229,8 @@ export async function updateTask(id: string, patch: AnyPatch) {
     vals.push(v);
     sets.push(`${col} = $${vals.length}`);
   }
+  // A length set by hand is no longer the AI's guess.
+  if (patch.estMin !== undefined && patch.estByAi === undefined) sets.push("est_by_ai = false");
   // Finishing from the Database view stamps the done time the board uses.
   if (patch.status && patch.doneAt === undefined) {
     if (patch.status === "Done") sets.push(`done_at = COALESCE(done_at, to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`);
@@ -271,6 +274,16 @@ export async function createTask(t: (NewTask | DbNewTask) & { focus?: Focus | nu
   }
   if (depts.length)
     await sql`INSERT INTO mc_task_departments (task_id, department_id) SELECT ${id}, unnest(${depts}::text[]) ON CONFLICT DO NOTHING`;
+  // A new task with no length gets the AI's guess right after the response (projects and
+  // missions add up their tasks instead).
+  const est = "estMin" in t ? t.estMin : null;
+  if (!est && (t.level ?? "task") === "task") {
+    try {
+      after(async () => (await import("./estimate")).estimateTasks([id]));
+    } catch {
+      // Outside a request (a script): no background guess.
+    }
+  }
   return id;
 }
 
