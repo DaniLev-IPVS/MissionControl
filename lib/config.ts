@@ -41,6 +41,12 @@ export const STATUS_GROUPS = {
   done: ["Done", "Cancelled"],
 } as const;
 export const ALL_STATUSES = Object.values(STATUS_GROUPS).flat();
+/** How statuses are shown in pickers: not started, in progress (blocked included), completed. */
+export const STATUS_SECTIONS: { label: string; statuses: readonly string[] }[] = [
+  { label: "Not started", statuses: STATUS_GROUPS.todo },
+  { label: "In progress", statuses: [...STATUS_GROUPS.doing, ...STATUS_GROUPS.blocked] },
+  { label: "Completed", statuses: STATUS_GROUPS.done },
+];
 export const PRIORITIES = ["P0", "P1", "P2"] as const;
 
 export const isBlockedStatus = (s: string | null) =>

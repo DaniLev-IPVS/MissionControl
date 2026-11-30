@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Check, Search, X } from "lucide-react";
 import { cx } from "../ui";
@@ -118,7 +118,7 @@ export function Popover({
   );
 }
 
-export type Option = { value: string; label: string; color?: string; hint?: string; depth?: number; disabled?: boolean };
+export type Option = { value: string; label: string; color?: string; hint?: string; depth?: number; disabled?: boolean; /** A heading shown above the first option of each section. */ section?: string };
 
 /** Pick one or several options, with search. `multi` keeps the menu open while picking. */
 export function OptionPicker({
@@ -168,9 +168,12 @@ export function OptionPicker({
           Clear
         </button>
       )}
-      {list.map((o) => (
+      {list.map((o, i) => (
+        <Fragment key={o.value}>
+        {o.section && o.section !== list[i - 1]?.section && (
+          <p className={cx("px-2 pb-0.5 text-[10.5px] font-semibold uppercase tracking-wide text-ink-3", i > 0 ? "pt-2" : "pt-0.5")}>{o.section}</p>
+        )}
         <button
-          key={o.value}
           type="button"
           disabled={o.disabled}
           onClick={() => toggle(o.value)}
@@ -183,6 +186,7 @@ export function OptionPicker({
           </span>
           {selected.includes(o.value) && <Check className="size-3.5 shrink-0 text-primary-hi" />}
         </button>
+        </Fragment>
       ))}
       {!list.length && !onCreate && <p className="px-2 py-1.5 text-[12.5px] text-ink-3">Nothing matches.</p>}
       {onCreate && q.trim() && !exact && (

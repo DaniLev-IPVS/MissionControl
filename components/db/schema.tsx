@@ -1,7 +1,7 @@
 // The four databases as columns: what each row holds, how it filters, sorts and groups, and how a
 // value is set when a row is dropped into a group. Rollups (counts, progress, the departments a
 // sprint touches) are worked out from the related tasks, so every database shows the others.
-import { ALL_STATUSES, LEVELS, LEVEL_LABELS, PRIORITIES, isDoneStatus } from "@/lib/config";
+import { LEVELS, LEVEL_LABELS, PRIORITIES, STATUS_SECTIONS, isDoneStatus } from "@/lib/config";
 import {
   SPRINT_STATUSES,
   isClosedSprint,
@@ -146,7 +146,9 @@ export const fmtMin = (m: number) => (m < 60 ? `${m}m` : `${Math.floor(m / 60)}h
 const fmtPct = (n: number) => `${n}%`;
 const fmtCount = (n: number) => String(n);
 
-const statusOptions = (): Option[] => ALL_STATUSES.map((s) => ({ value: s, label: s, color: statusColor(s) }));
+/** Statuses in three sections: not started, in progress, completed. */
+export const statusOptions = (): Option[] =>
+  STATUS_SECTIONS.flatMap((sec) => sec.statuses.map((s) => ({ value: s, label: s, color: statusColor(s), section: sec.label })));
 const deptOptions = (c: Ctx): Option[] => c.data.departments.filter((d) => !d.archived).map((d) => ({ value: d.id, label: d.name, color: d.color }));
 export const SPRINT_COLOR: Record<DbSprint["status"], string> = { Current: "blue", Next: "purple", Future: "gray", Last: "yellow", Past: "brown" };
 const sprintOptions = (c: Ctx): Option[] =>

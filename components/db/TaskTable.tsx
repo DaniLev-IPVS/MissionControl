@@ -2,13 +2,13 @@
 
 import { useEffect, useMemo, useState, type Dispatch, type DragEvent, type SetStateAction } from "react";
 import { AlertTriangle, Check, ChevronDown, ChevronRight, GripVertical, Plus, Sparkles } from "lucide-react";
-import { ALL_STATUSES, CHILD_LEVEL, LEVELS, LEVEL_LABELS, PRIORITIES, isDoneStatus } from "@/lib/config";
+import { CHILD_LEVEL, LEVELS, LEVEL_LABELS, PRIORITIES, isDoneStatus } from "@/lib/config";
 import { isClosedSprint, type DbTask } from "@/lib/db-types";
 import { cx, LevelBadge, PriorityPill } from "../ui";
 import { DateCell, EditableText, Pill, PickerCell, StatusPill, type Option } from "./cells";
 import { useDb } from "./DatabaseView";
-import { buildTree, fmtLength, groupDefaults, isBucket, isEmptyGroup, parseLength, statusColor, treeHue, type TreeItem, type TreeRow } from "./query";
-import type { Group } from "./schema";
+import { buildTree, fmtLength, groupDefaults, isBucket, isEmptyGroup, parseLength, treeHue, type TreeItem, type TreeRow } from "./query";
+import { statusOptions, type Group } from "./schema";
 
 type DbField = "name" | "status" | "department" | "sprint" | "priority" | "level" | "due" | "estMin" | "parent" | "createdAt" | "doneAt";
 
@@ -71,8 +71,8 @@ export function TaskTable({
   const [drag, setDrag] = useState<{ id: string; group: string } | null>(null);
   const [hint, setHint] = useState<{ id: string; where: "before" | "after" | "inside" } | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  // One box per row: it ticks the task off, or picks the row while selecting several.
-  const [selectMode, setSelectMode] = useState(false);
+  // One box per row: it picks the row (change several at once). Finishing is the Status column
+  // (and the tick in the To-do list view).
   const [openRows, setOpenRows] = useState<Set<string> | "all">(allOpen ? "all" : new Set());
   useEffect(() => {
     if (!remember) return;
@@ -193,24 +193,14 @@ export function TaskTable({
         <thead>
           <tr className="border-b border-white/8 text-left text-[11.5px] font-semibold uppercase tracking-wide text-ink-3">
             <th className="w-12 px-1 py-2">
-              {selectMode && (
+              <div className="flex items-center gap-0.5">
+                <span className="w-3.5 shrink-0" />
                 <Box checked={allOn} tone="select" label={allOn ? "Select none" : "Select all"} onClick={() => setSelected(allOn ? new Set() : new Set(allIds))} />
-              )}
+              </div>
             </th>
             <th className="min-w-80 px-2 py-2">
               <span className="inline-flex items-center gap-3">
                 Name
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (selectMode) setSelected(new Set());
-                    setSelectMode(!selectMode);
-                  }}
-                  className={cx("rounded px-1.5 py-0.5 text-[11px] font-medium normal-case tracking-normal hover:bg-white/8", selectMode ? "text-primary-hi" : "text-ink-3 hover:text-ink")}
-                  title={selectMode ? "Back to ticking tasks off" : "Pick several rows to change them together"}
-                >
-                  {selectMode ? "Done selecting" : "Select"}
-                </button>
                 {hasTree && (
                   <span className="inline-flex gap-1 normal-case tracking-normal">
                     <button type="button" onClick={() => saveOpen("all")} className="rounded px-1.5 py-0.5 text-[11px] font-medium text-ink-3 hover:bg-white/8 hover:text-ink">Open all</button>
@@ -264,7 +254,6 @@ export function TaskTable({
                   onToggle={() => toggleRow(n.task.id)}
                   onOpen={() => !isOpen(n.task.id) && toggleRow(n.task.id)}
                   cols={cols}
-                  selectMode={selectMode}
                   selected={selected.has(n.task.id)}
                   onSelect={(on) => setSelected((s) => { const x = new Set(s); if (on) x.add(n.task.id); else x.delete(n.task.id); return x; })}
                   dnd={db.readOnly ? null : dnd(n.task, g.key)}
@@ -315,8 +304,8 @@ type Dnd = {
 };
 
 function Row({
-  node, open, onToggle, onOpen, cols, selectMode, selected, onSelect, dnd,
-}: { node: TreeRow; open: boolean; onToggle: () => void; onOpen: () => void; cols: { field: DbField; width: string }[]; selectMode: boolean; selected: boolean; onSelect: (on: boolean) => void; dnd: Dnd | null }) {
+  node, open, onToggle, onOpen, cols, selected, onSelect, dnd,
+}: { node: TreeRow; open: boolean; onToggle: () => void; onOpen: () => void; cols: { field: DbField; width: string }[]; selected: boolean; onSelect: (on: boolean) => void; dnd: Dnd | null }) {
   const { task, depth, childCount: shownKids, hue, context } = node;
   const db = useDb();
   const { data, lookup, readOnly } = db;
@@ -344,7 +333,7 @@ function Row({
       case "status":
         return (
           <PickerCell label="Status" allowEmpty={false} display={<StatusPill status={task.status} />} selected={[task.status]}
-            options={ALL_STATUSES.map((s) => ({ value: s, label: s, color: statusColor(s) }))}
+            options={statusOptions()}
             onChange={(v) => v[0] && save({ status: v[0] })} />
         );
       case "department":
@@ -433,11 +422,7 @@ function Row({
           ) : (
             <span className="w-3.5 shrink-0" />
           )}
-          {selectMode ? (
-            <Box checked={selected} tone="select" label={selected ? `Unselect ${task.name}` : `Select ${task.name}`} onClick={() => onSelect(!selected)} />
-          ) : (
-            <Box checked={done} tone="done" disabled={readOnly} label={done ? `Mark ${task.name} not done` : `Mark ${task.name} done`} onClick={() => save({ status: done ? "To Start" : "Done" })} />
-          )}
+          <Box checked={selected} tone="select" label={selected ? `Unselect ${task.name}` : `Select ${task.name}`} onClick={() => onSelect(!selected)} />
           </div>
         </td>
         <td className="px-1 py-0.5">
