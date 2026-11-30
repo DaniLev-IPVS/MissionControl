@@ -7,6 +7,8 @@ import { STATUS_GROUPS, isDoneStatus } from "./config";
 //   Done      -> everything still open under it is Done (Cancelled items stay Cancelled).
 //   Cancelled -> everything still open under it is Cancelled (Done items stay Done).
 //   Blocked   -> everything still open under it is Blocked.
+//   Unblocked -> leaving Blocked (for anything but Done or Cancelled) puts everything Blocked
+//                under it back to To Start.
 // Up, working:
 //   An item going into progress puts every item above it into "Working on it".
 //   An item leaving progress: a parent at "Working on it" with no child in progress any more goes
@@ -72,6 +74,8 @@ export function cascadeStatus(tasks: StatusNode[], changed: { id: string; status
       for (const d of under(c.id)) if (!isDoneStatus(status.get(d) ?? null)) set(d, now);
     } else if (now === "Blocked") {
       for (const d of under(c.id)) if (!isDoneStatus(status.get(d) ?? null)) set(d, "Blocked");
+    } else if (was === "Blocked") {
+      for (const d of under(c.id)) if (status.get(d) === "Blocked") set(d, TODO);
     }
     if (isDoing(now)) {
       for (const a of above(c.id)) if (!isDoing(status.get(a)) && status.get(a) !== "Cancelled") set(a, WORKING);
