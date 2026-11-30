@@ -66,6 +66,7 @@ export function MainCard({ task, onDropTask }: { task: Task | null; onDropTask: 
   return (
     <section
       {...dropProps}
+      data-task-id={task.id}
       aria-label="This is what you should be working on"
       className={cx(
         "relative z-10 rounded-[28px] p-6 sm:p-7 glass-strong",

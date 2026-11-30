@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MC } from "@/components/ui";
-import type { LiveView } from "./live";
+import { runScreenCommand, type RunnerEnv } from "./screenRunner";
 import { createAliases, describeBoard, runLiveTool, type LiveEnv } from "./liveActions";
 
 // The GPT Live voice session, browser side. Microphone and speaker go straight to OpenAI over
@@ -67,7 +67,10 @@ const CLOSED: Record<string, string> = {
 // Things the API reports that the user can't act on and that sort themselves out.
 const QUIET_ERRORS = new Set(["function_call_outputs_required", "tool_outputs_required"]);
 
-export function useLive(mc: MC | null, setView: (view: LiveView) => void) {
+/** How GPT Live reaches the screen: views, filters and the details panel (the rest is shared state). */
+export type LiveScreen = Pick<RunnerEnv, "screen" | "closeDetails">;
+
+export function useLive(mc: MC | null, screen: LiveScreen) {
   const [state, setState] = useState<LiveState>("off");
   const [activity, setActivity] = useState<LiveActivity>("listening");
   const [lines, setLines] = useState<LiveLine[]>([]);
@@ -80,10 +83,10 @@ export function useLive(mc: MC | null, setView: (view: LiveView) => void) {
 
   const conn = useRef<Conn | null>(null);
   const mcRef = useRef(mc);
-  const viewRef = useRef(setView);
+  const screenRef = useRef(screen);
   useEffect(() => {
     mcRef.current = mc;
-    viewRef.current = setView;
+    screenRef.current = screen;
   });
   const lineId = useRef(0);
   const eventId = useRef(0);
@@ -169,10 +172,23 @@ export function useLive(mc: MC | null, setView: (view: LiveView) => void) {
       };
 
       const aliases = createAliases();
+      const runner = (): RunnerEnv => ({
+        mc: () => mcRef.current!,
+        ...screenRef.current,
+        resolve: (ref) => {
+          const id = aliases.id(ref);
+          return id ? (mcRef.current?.tasks.find((t) => t.id === id) ?? null) : null;
+        },
+        label: (t) => ({ task: aliases.of(t.id), name: t.name }),
+      });
       const env: LiveEnv = {
         mc: () => mcRef.current!,
         aliases,
-        setView: (view) => viewRef.current(view),
+        // The screen, through the same runner Claude Code's commands use.
+        run: (cmd) => runScreenCommand(cmd, runner()),
+        reveal: (ids) => {
+          if (ids.length) void runScreenCommand({ action: "show", highlight: ids }, runner());
+        },
         note: (text) => addLine("action", text),
       };
       calls.current = 0;

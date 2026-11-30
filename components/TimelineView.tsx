@@ -234,7 +234,7 @@ function Row({
   const label = `${node.task.name}: ${pct}% done (${node.done} of ${node.total})${node.overdue ? ", past its due date" : ""}`;
   return (
     <>
-      <div className="group grid grid-cols-[260px_1fr] items-center rounded-lg hover:bg-white/[0.04]">
+      <div data-task-id={node.task.id} className="group grid grid-cols-[260px_1fr] items-center rounded-lg hover:bg-white/[0.04]">
         <div className="flex min-w-0 items-center gap-1 py-1.5 pr-3" style={{ paddingLeft: depth * 18 }}>
           <button
             onClick={() =>

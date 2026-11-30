@@ -15,3 +15,14 @@ Mission Control holds the company master: legal entities, each project's goal an
 
 Read `company/PORTFOLIO.md` for the current goals, roadmaps and priority order before planning or recommending work. It is generated and git-ignored (this repo is public): if it's missing or stale, run `npm run company:sync`, which also refreshes every project folder's `company/` files and CLAUDE.md block. Never write company data (goals, numbers, names, ownership) into a tracked file here.
 <!-- END:company -->
+
+## Showing things on the live board
+
+When Dani asks to "pull up", "show", "open" or "point at" something, put it on the open Mission Control tab, not only in the chat: `npm run screen -- …` (see `scripts/screen.mjs`). The tab picks it up within about 2 seconds and the command prints what it showed. It never changes a task.
+
+- `npm run screen -- recommend`: opens the Plan view's recommendations and prints them. This is the same list GPT Live and the panel show (add `--fresh` only when he asks for new ones)
+- `npm run screen -- show --view plan|focus|timeline|knowhow|days|tokens|company|worries`
+- `npm run screen -- show --highlight "Name" …`: scroll to items and light them up. `--open "Name"` opens details. Filters: `--dept Sales --type noise --level task --search … --sort due --clear`
+- `npm run screen -- stage "First" "Second" …`: lays out a plan draft in the Plan view, not saved
+
+Items go by name, part of a name, or Notion page id. It needs `MC_SCREEN_TOKEN` in `.env.local` (the same value as on Vercel). GPT Live uses the same runner (`lib/screenRunner.ts`), so both show things the same way.

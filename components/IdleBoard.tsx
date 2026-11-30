@@ -66,7 +66,7 @@ function DelegatedCard({ task }: { task: Task }) {
   const late = at !== null && at <= now;
   const since = new Date(task.delegatedAt!).toLocaleDateString(undefined, { month: "short", day: "numeric" });
   return (
-    <li className={cx("flex flex-col gap-2 rounded-xl p-2.5 glass-chip ring-1", late ? "ring-warning/50" : "ring-delegated/30")}>
+    <li data-task-id={task.id} className={cx("flex flex-col gap-2 rounded-xl p-2.5 glass-chip ring-1", late ? "ring-warning/50" : "ring-delegated/30")}>
       <button
         onClick={() => openDetails(task.id)}
         title={task.name}
@@ -143,6 +143,7 @@ function IdleCard({ task, tone }: { task: Task; tone: "signal" | "noise" }) {
   const late = left !== null && left <= 0;
   return (
     <li
+      data-task-id={task.id}
       className={cx(
         "flex flex-col gap-2 rounded-xl p-2.5 glass-chip",
         late ? "ring-1 ring-warning/50" : delegated ? "ring-1 ring-delegated/35" : tone === "noise" && "ring-1 ring-noise/20",

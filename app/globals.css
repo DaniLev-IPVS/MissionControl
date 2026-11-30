@@ -208,3 +208,21 @@ select, input[type="date"], input[type="number"] { color-scheme: dark; }
 @media (prefers-reduced-motion: reduce) {
   .animate-sheet, .animate-drop, .animate-fade { animation: none; }
 }
+
+/* GPT Live's spotlight: what it is talking about or just changed glows for a few seconds. */
+@keyframes live-spot {
+  0% { outline-color: color-mix(in oklab, var(--color-level-project) 0%, transparent); outline-offset: 8px; }
+  15% { outline-color: var(--color-level-project); outline-offset: 3px; }
+  70% { outline-color: var(--color-level-project); }
+  100% { outline-color: color-mix(in oklab, var(--color-level-project) 0%, transparent); }
+}
+.live-spot {
+  outline: 2px solid transparent;
+  outline-offset: 3px;
+  border-radius: 14px;
+  animation: live-spot 4.5s ease-out forwards;
+  box-shadow: 0 0 0 0 transparent, 0 0 28px -6px color-mix(in oklab, var(--color-level-project) 60%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .live-spot { animation: none; outline-color: var(--color-level-project); }
+}

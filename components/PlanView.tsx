@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { getRecommendations, publishDraft, useLiveScreen, type Rec } from "@/lib/liveScreen";
 import {
   ArrowDown,
   ArrowUp,
@@ -65,6 +66,24 @@ export function PlanView({
     return m;
   }, [tasks, drafts]);
   const inPlan = useMemo(() => new Map(draft.map((id, i) => [id, i])), [draft]);
+
+  // GPT Live sees the draft as it is on screen, and can put one there (not saved until asked).
+  useEffect(() => publishDraft(draft), [draft]);
+  useEffect(() => () => publishDraft(null), []);
+  const staged = useLiveScreen((st) => st.staged);
+  // A draft staged a moment ago (the view was opening for it) is taken; an old one isn't.
+  const takenSeq = useRef(-1); // -1 until the first look
+  useEffect(() => {
+    const first = takenSeq.current === -1;
+    if (!staged || staged.seq === takenSeq.current) return;
+    takenSeq.current = staged.seq;
+    if (first && Date.now() - staged.at > 3000) return;
+    const order = staged.order.filter((id) => byId.has(id)).slice(0, MAX_PLAN);
+    setDraft((d) => {
+      setUndo(d);
+      return order;
+    });
+  }, [staged, byId]);
 
   // ---- Tree: Department > Project > Mission > Task --------------------------------------
   // Finished tasks only come in when "Hide done" is off (read-only rows).
@@ -270,7 +289,7 @@ export function PlanView({
                 const slot = slotFor(i);
                 const firstOfSlot = i === 0 || slotFor(i - 1) !== slot;
                 return (
-                  <li key={id} data-plan-id={id}>
+                  <li key={id} data-plan-id={id} data-task-id={id}>
                     {firstOfSlot && i > 0 && <div className="mb-1.5 mt-3 h-px bg-white/10" aria-hidden />}
                     <div
                       draggable
@@ -431,7 +450,7 @@ function TreeRow({
   const levelColor = { project: "bg-level-project", mission: "bg-level-mission", task: "bg-level-task" }[task.level ?? "task"];
   const finished = isDoneStatus(task.status);
   return (
-    <div role="treeitem" aria-expanded={kids.length ? !isCollapsed : undefined} aria-selected={planned}>
+    <div role="treeitem" data-task-id={task.id} aria-expanded={kids.length ? !isCollapsed : undefined} aria-selected={planned}>
       <div
         draggable={!finished}
         onDragStart={(e) => e.dataTransfer.setData("text/plain", task.id)}
@@ -527,8 +546,6 @@ function IconBtn({ children, label, onClick, disabled }: { children: React.React
 }
 
 // ---- "Recommend me today's tasks" -------------------------------------------------------------
-type Rec = { id: string; why: string };
-
 function Recommendations({
   byId,
   inPlan,
@@ -545,36 +562,19 @@ function Recommendations({
   autoRun?: boolean; // Start your day: fetch recommendations straight away
 }) {
   const { deptName, titleOf, tasks, today, apply, openDetails } = useMC();
-  const [picks, setPicks] = useState<Rec[] | null>(null);
-  const [reply, setReply] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function run() {
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/plan", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ recommend: true }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
-      setReply(data.reply ?? "");
-      setPicks(data.picks ?? []);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't get recommendations.");
-    } finally {
-      setBusy(false);
-    }
-  }
+  // One list shared with GPT Live: what it reads out is exactly what is shown here.
+  const rec = useLiveScreen((st) => st.rec);
+  const picks: Rec[] | null = rec?.status === "done" ? rec.picks : null;
+  const reply = rec?.status === "done" ? rec.reply : "";
+  const busy = rec?.status === "busy";
+  const error = rec?.status === "error" ? rec.error : null;
+  const run = () => void getRecommendations(true);
 
   const started = useRef(false);
   useEffect(() => {
     if (!autoRun || started.current) return;
     started.current = true;
-    void run();
+    void getRecommendations(); // reuses a recent list instead of asking again
   }, [autoRun]);
 
   // Group by the top of each pick's chain: Project › Mission › Task.
@@ -660,7 +660,7 @@ function Recommendations({
                 {g.items.map(({ task, why, path }) => {
                   const added = inPlan.has(task.id);
                   return (
-                    <li key={task.id} className={cx("rounded-xl px-2.5 py-2", added ? "bg-primary/15 ring-1 ring-primary/30" : "bg-white/[0.03]")}>
+                    <li key={task.id} data-task-id={task.id} className={cx("rounded-xl px-2.5 py-2", added ? "bg-primary/15 ring-1 ring-primary/30" : "bg-white/[0.03]")}>
                       <div className="flex items-start gap-2">
                         <div className="min-w-0 flex-1">
                           {path.length > 0 && (

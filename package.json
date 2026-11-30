@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "company:sync": "node scripts/company-sync.mjs"
+    "company:sync": "node scripts/company-sync.mjs",
+    "screen": "node scripts/screen.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",

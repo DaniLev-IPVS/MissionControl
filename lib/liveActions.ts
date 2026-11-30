@@ -34,7 +34,9 @@ import {
   type Lane,
   type Plan,
 } from "./flow";
-import { EDITABLE_STATUSES, LIVE_VIEWS, MAX_BOARD_CHARS, MAX_PLAN, TASK_ACTIONS, type LiveView, type TaskAction } from "./live";
+import { EDITABLE_STATUSES, MAX_BOARD_CHARS, MAX_PLAN, TASK_ACTIONS, type TaskAction } from "./live";
+import { screenState } from "./liveScreen";
+import type { ScreenCommand } from "./screen-types";
 import type { Change, NewTask, Task, TaskPatch } from "./types";
 import type { Worry } from "./worry-types";
 import { createTasksForWorries } from "./worryTasks";
@@ -63,7 +65,10 @@ export type LiveEnv = {
   /** The board as it is right now (latest render). */
   mc: () => MC;
   aliases: Aliases;
-  setView: (view: LiveView) => void;
+  /** Put something on the screen (shared with Claude Code's screen commands). Changes no task. */
+  run: (cmd: ScreenCommand) => Promise<Record<string, unknown>>;
+  /** Scroll to these items and light them up: what was just changed, shown as it happens. */
+  reveal: (ids: string[]) => void;
   /** A line in the Live panel saying what was just changed. */
   note: (text: string) => void;
 };
@@ -214,7 +219,19 @@ export async function runLiveTool(name: string, args: Args, env: LiveEnv): Promi
     case "get_board":
       return { board: describeBoard(env.mc(), env.aliases) };
     case "recommend_day":
-      return recommendDay(env);
+      return recommendDay(env, args);
+    case "show_on_screen":
+      return env.run({
+        action: "show",
+        view: args.view as never,
+        highlight: Array.isArray(args.highlight) ? (args.highlight as string[]) : undefined,
+        open: typeof args.open === "string" ? args.open : undefined,
+        close_details: args.close_details === true,
+        filters: (args.filters as never) ?? undefined,
+        clear_filters: args.clear_filters === true,
+      });
+    case "stage_plan":
+      return env.run({ action: "stage_plan", tasks: Array.isArray(args.order) ? (args.order as string[]) : [] });
     case "plan_day":
       return planDay(env, args);
     case "task_action":
@@ -231,12 +248,6 @@ export async function runLiveTool(name: string, args: Args, env: LiveEnv): Promi
       return createWorryTasksTool(env, args);
     case "end_day":
       return endDay(env, args);
-    case "show_view": {
-      const view = args.view as LiveView;
-      if (!LIVE_VIEWS.includes(view)) return { ok: false, error: `Unknown view. Use one of: ${LIVE_VIEWS.join(", ")}.` };
-      env.setView(view);
-      return { ok: true, showing: view };
-    }
     default:
       return { ok: false, error: `Unknown tool "${name}".` };
   }
@@ -265,7 +276,7 @@ async function logWorries(env: LiveEnv, args: Args) {
   if (!res.ok) return { ok: false, error: data.error ?? "The worries couldn't be logged." };
   const worries = data.worries ?? [];
   lastWorryIds = worries.map((w) => w.id);
-  env.setView("worries");
+  void env.run({ action: "show", view: "worries" });
   const byId = new Map(env.mc().tasks.map((t) => [t.id, t]));
   const covered = worries
     .filter((w) => w.status === "allotted")
@@ -295,23 +306,19 @@ async function createWorryTasksTool(env: LiveEnv, args: Args) {
   return { ok: true, created_in_noise: wanted.map((w) => w.suggestion?.name ?? w.text) };
 }
 
-async function recommendDay(env: LiveEnv) {
-  const res = await fetch("/api/plan", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ recommend: true }),
-  });
-  const data = (await res.json().catch(() => ({}))) as { reply?: string; picks?: { id: string; why: string }[]; error?: string };
-  if (!res.ok) return { ok: false, error: data.error ?? "The planner didn't answer." };
-  const byId = new Map(env.mc().tasks.map((t) => [t.id, t]));
-  const picks = (data.picks ?? [])
-    .filter((p) => byId.has(p.id))
-    .map((p) => ({ task: env.aliases.of(p.id), name: byId.get(p.id)!.name, why: p.why }));
-  return { ok: true, summary: data.reply ?? "", picks, day_running: dayIsOn(env.mc().tasks), max_items: MAX_PLAN };
+/** The recommendations, shown on screen: the same list the panel shows, fetched once. */
+async function recommendDay(env: LiveEnv, args: Args) {
+  const r = await env.run({ action: "recommend", fresh: args.fresh === true });
+  if (!r.ok) return r;
+  return { ...r, day_running: dayIsOn(env.mc().tasks), max_items: MAX_PLAN, plan_changed: false };
 }
 
 async function planDay(env: LiveEnv, args: Args) {
-  const { found, unknown } = await findAll(env, args.order);
+  // "Save it" / "start with that": exactly the draft on screen, as the user left it.
+  const onScreen = args.use_screen_draft === true ? screenState().draft?.filter((id) => !id.startsWith("tmp-")) : null;
+  if (args.use_screen_draft === true && !onScreen?.length)
+    return { ok: false, error: "There is no plan draft on screen. Use stage_plan first, or pass order." };
+  const { found, unknown } = onScreen ? await findAll(env, onScreen.map((id) => env.aliases.of(id))) : await findAll(env, args.order);
   if (!found.length) return { ok: false, error: "None of those are on the board.", ...unknownNote(unknown) };
   const picked = found.slice(0, MAX_PLAN);
   const order = picked.map((t) => t.id);
@@ -324,7 +331,8 @@ async function planDay(env: LiveEnv, args: Args) {
   // Remember what was actually planned, so tomorrow's recommendations know what was taken.
   void fetch("/api/plan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ plan: order }) }).catch(() => {});
   env.note(starting ? `Day started: ${picked.length} planned, Main is "${picked[0].name}"` : `Plan set: ${picked.length} items, Main is "${picked[0].name}"`);
-  env.setView("focus");
+  await env.run({ action: "show", view: "focus" });
+  env.reveal(order);
   const check = checkPlan(picked);
   return {
     ok: true,
@@ -409,6 +417,7 @@ async function taskAction(env: LiveEnv, args: Args) {
   const { ok } = await save(env, { changes: mergeChanges(changes), creates: [] });
   if (!ok) return FAILED;
   env.note(`${ACTION_WORD[action]}: ${quote(did)}`);
+  env.reveal(found.filter((t) => did.includes(t.name)).map((t) => t.id));
   return { ok: true, action, applied_to: did, skipped: skipped.length ? skipped : undefined, now: lanesNow(env), ...unknownNote(unknown) };
 }
 
@@ -451,6 +460,7 @@ async function addTasks(env: LiveEnv, args: Args) {
   const realId = new Map(created.map((c) => [c.tempId, c.id]));
   const made = plan.creates.map((c: NewTask) => ({ task: realId.has(c.tempId) ? env.aliases.of(realId.get(c.tempId)!) : undefined, name: c.name }));
   env.note(`Added to ${{ today: "Today", dashboard: "the Task switch", backlog: "the to-do list", noise: "Noise" }[lane]}: ${quote(made.map((m) => m.name))}`);
+  env.reveal(created.map((c) => c.id));
   return { ok: true, created: made, problems: problems.length ? problems : undefined, now: lanesNow(env) };
 }
 
@@ -490,6 +500,7 @@ async function editTask(env: LiveEnv, args: Args) {
   const { ok } = await save(env, { changes: mergeChanges([...own, ...refill]), creates: [] });
   if (!ok) return FAILED;
   env.note(`"${t.name}": ${said.join(", ")}`);
+  if (patch.status !== "Cancelled") env.reveal([t.id]);
   return { ok: true, task: `${env.aliases.of(t.id)} "${patch.name ?? t.name}"`, changed: said, now: patch.status === "Cancelled" ? lanesNow(env) : undefined };
 }
 
@@ -504,6 +515,7 @@ async function splitTask(env: LiveEnv, args: Args) {
   if (!ok) return FAILED;
   const realId = new Map(created.map((c) => [c.tempId, c.id]));
   env.note(`Split "${t.name}" into ${parts.length}: ${quote(parts)}`);
+  env.reveal([t.id, ...created.map((c) => c.id)]);
   return {
     ok: true,
     kept: plan.changes.some((c) => c.id === t.id && c.patch.name) ? `${env.aliases.of(t.id)} is now "${parts[0]}"` : `${env.aliases.of(t.id)} "${t.name}" is the parent`,
@@ -522,7 +534,7 @@ async function endDay(env: LiveEnv, args: Args) {
   await tick();
   if (!ok) return FAILED;
   env.note(`Day ended: ${stats.done} done, ${carried.length} back on the to-do list`);
-  env.setView("focus");
+  void env.run({ action: "show", view: "focus" });
   return {
     ok: true,
     done: stats.done,

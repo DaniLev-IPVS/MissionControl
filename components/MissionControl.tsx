@@ -23,7 +23,10 @@ import { byCarried, isCarried, isDelegated, isIdle, localDay, lowestLevel, makeM
 import { useNow, useReminders } from "@/lib/hooks";
 import type { Task } from "@/lib/types";
 import { useBoard } from "@/lib/useBoard";
-import { useLive } from "@/lib/useLive";
+import { useLive, type LiveScreen } from "@/lib/useLive";
+import { useSpotlightEffect } from "@/lib/liveScreen";
+import { useScreenCommands } from "@/lib/screenRunner";
+import type { ScreenView } from "@/lib/screen-types";
 import { logout } from "@/app/actions";
 import { CompanyView } from "./CompanyView";
 import { DaysView } from "./DaysView";
@@ -43,7 +46,7 @@ import { WorriesView } from "./WorriesView";
 import { MainCard } from "./MainCard";
 import { QuickAdd } from "./QuickAdd";
 import { TaskCard } from "./TaskCard";
-import { DeptChip, MCContext, Segmented, cx, deptHue, useMC, type MC } from "./ui";
+import { DeptChip, MCContext, Segmented, cx, deptHue, useLatest, useMC, type MC } from "./ui";
 
 type TypeFilter = "all" | "signal" | "noise";
 type SortKey = "flow" | "priority" | "due" | "level";
@@ -116,12 +119,47 @@ export default function MissionControl() {
     };
   }, [board, tasks, today, apply]);
 
-  // GPT Live: talk to the board. It changes views the same way the tabs do.
-  const showView = useCallback((v: View) => {
-    setView(v);
-    setPlanning(false);
-  }, []);
-  const live = useLive(ctx, showView);
+  // The screen, for GPT Live and for Claude Code's screen commands (/api/screen): views,
+  // filters and the details panel, changed the same way the tabs and filter chips do.
+  const viewRef = useLatest(view);
+  const screen: LiveScreen = useMemo(
+    () => ({
+      screen: {
+        view: () => viewRef.current as ScreenView,
+        setView: (v) => {
+          setView(v);
+          setPlanning(false);
+          setSheet(null);
+        },
+        setFilters: (f) => {
+          if (f.type) setType(f.type);
+          if (f.level) setLevel(f.level);
+          if (f.sort) setSort(f.sort);
+          if (f.departments) setDepts(new Set(f.departments));
+          if (typeof f.showDone === "boolean") setHideDone(!f.showDone);
+          if (typeof f.search === "string") {
+            setQuery(f.search);
+            setSearchOpen(!!f.search);
+          }
+        },
+        clearFilters: () => {
+          setType("all");
+          setLevel("all");
+          setLowest(false);
+          setSort("flow");
+          setQuery("");
+          setDepts(new Set());
+          setHideDone(true);
+        },
+      },
+      closeDetails: () => setDetailsId(null),
+    }),
+    [viewRef],
+  );
+  const live = useLive(ctx, screen);
+  const ctxRef = useLatest(ctx);
+  useScreenCommands(ctx ? { mc: () => ctxRef.current!, ...screen } : null);
+  useSpotlightEffect();
 
   const s = useMemo(() => sections(tasks, today), [tasks, today]);
   const lowestIds = useMemo(() => new Set(lowestLevel(tasks).map((t) => t.id)), [tasks]);

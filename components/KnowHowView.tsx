@@ -144,7 +144,7 @@ function Row({ task }: { task: Task }) {
   const dept = task.departmentIds[0];
   const parent = task.parentId ? (taskById(task.parentId)?.name ?? titleOf(task.parentId)) : null;
   return (
-    <li className="flex min-h-[54px] items-center pr-1.5">
+    <li data-task-id={task.id} className="flex min-h-[54px] items-center pr-1.5">
       <KnowHowCheck task={task} className="ml-0.5" />
       <button onClick={() => openDetails(task.id)} className="min-w-0 flex-1 py-2 pl-1 text-left">
         <p className="truncate text-[14px] font-medium leading-snug text-ink">{task.name}</p>
