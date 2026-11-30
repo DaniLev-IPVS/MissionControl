@@ -12,7 +12,6 @@ import {
   Plus,
   Radio,
   Search,
-  SlidersHorizontal,
   Sunrise,
   Sunset,
   Waves,
@@ -32,12 +31,14 @@ import { DayWatch } from "./DayWatch";
 import { DetailsDrawer } from "./DetailsDrawer";
 import { IdleBoard } from "./IdleBoard";
 import { LiveButton, LiveDock } from "./LiveVoice";
-import { NotificationRail, ReminderToasts } from "./Notifications";
+import { AddSheet, FilterSheet, MoreView, PhoneFilterRow, PhoneFocus, PhoneTopBar, TabBar, useIsPhone } from "./Mobile";
+import { NotificationList, NotificationRail, PHONE_TOAST_MS, ReminderToasts } from "./Notifications";
 import { PlanView } from "./PlanView";
 import { PopupBar } from "./PopupBar";
 import { SignOutDialog } from "./SignOutDialog";
 import { TimelineView } from "./TimelineView";
 import { TokensView } from "./TokensView";
+import { WorriesView } from "./WorriesView";
 import { MainCard } from "./MainCard";
 import { QuickAdd } from "./QuickAdd";
 import { TaskCard } from "./TaskCard";
@@ -45,7 +46,8 @@ import { DeptChip, MCContext, Segmented, cx, deptHue, useMC, type MC } from "./u
 
 type TypeFilter = "all" | "signal" | "noise";
 type SortKey = "flow" | "priority" | "due" | "level";
-type View = "focus" | "plan" | "timeline" | "days" | "tokens" | "company";
+// "more" is the phone's More tab (Days, Tokens, Company, Worries, the day and log out).
+type View = "focus" | "plan" | "timeline" | "days" | "tokens" | "company" | "worries" | "more";
 
 const PRIORITY_RANK: Record<string, number> = { P0: 0, P1: 1, P2: 2 };
 const LEVEL_RANK: Record<string, number> = { project: 0, mission: 1, task: 2 };
@@ -66,11 +68,16 @@ export default function MissionControl() {
   const [sort, setSort] = useState<SortKey>("flow");
   const [query, setQuery] = useState("");
   const [dragId, setDragId] = useState<string | null>(null);
-  const [filtersOpen, setFiltersOpen] = useState(false);
-  const [view, setView] = useState<View>("focus");
+  const [chosenView, setView] = useState<View>("focus");
   const [planning, setPlanning] = useState(false); // signing in: Plan view in "start my day" mode
   const [signingOut, setSigningOut] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
+  // Phone layout: the + sheet and the filter sheet, and the search field under the top bar.
+  const phone = useIsPhone();
+  const [sheet, setSheet] = useState<null | "add" | "filters">(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  // The More tab only exists on a phone: a wider window shows Focus instead.
+  const view: View = !phone && chosenView === "more" ? "focus" : chosenView;
 
   // Keyboard: N = add, V = add by voice. (L = GPT Live, handled by its own hook.)
   useEffect(() => {
@@ -232,14 +239,81 @@ export default function MissionControl() {
     .sort(byCarried);
   const carriedIds = new Set(carried.map((t) => t.id));
   const backlog = sorted(s.backlog.filter((t) => !carriedIds.has(t.id)), backlogFallback);
+  const syncDot = error ? "bg-danger" : saving ? "animate-pulse bg-warning" : age !== null && age < 10 ? "bg-success" : "bg-warning";
+  const syncLabel = error ? "Sync error" : saving ? "Saving…" : age !== null && age < 10 ? "Live" : "Reconnecting";
+  const todayWarn =
+    s.today.length > TODAY_TARGET.max
+      ? `Over ${TODAY_TARGET.max}: move some back`
+      : s.today.length < TODAY_TARGET.min
+        ? `Plan at least ${TODAY_TARGET.min}`
+        : undefined;
+  const startDay = () => {
+    setPlanning(true);
+    setView("plan");
+  };
+  const listView = view === "focus" || view === "plan" || view === "timeline";
+  const phoneView = (v: View) => {
+    setView(v);
+    if (v !== "plan") setPlanning(false);
+    setSearchOpen(false);
+    setNotesOpen(false);
+    window.scrollTo({ top: 0 });
+  };
 
   return (
     <MCContext.Provider value={ctx}>
       {/* Left rail (notification bell) and its panel are part of the layout: the board makes room. */}
+      {/* On a phone the bell moves into the top bar and opens as a drop-down instead. */}
       <div className="flex min-h-dvh">
-      <NotificationRail {...reminders} open={notesOpen} setOpen={setNotesOpen} />
-      <main className={cx("mx-auto w-full min-w-0 max-w-[1440px] flex-1 space-y-5 px-4 pb-24 pt-5 sm:px-6 lg:pt-8", notesOpen && "max-md:hidden")}>
+      {!phone && <NotificationRail {...reminders} open={notesOpen} setOpen={setNotesOpen} />}
+      <main
+        className={cx(
+          "mx-auto w-full min-w-0 max-w-[1440px] flex-1 px-4",
+          phone ? "space-y-3 pb-[calc(env(safe-area-inset-bottom)+100px)]" : "space-y-5 pb-24 pt-5 sm:px-6 lg:pt-8",
+          !phone && notesOpen && "max-md:hidden",
+        )}
+      >
         {/* ---- Header ---- */}
+        {phone ? (
+          <>
+            <PhoneTopBar
+              view={view}
+              date={new Date(`${today}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}
+              doneToday={board!.doneToday.length}
+              sync={{ label: syncLabel, dot: syncDot }}
+              signal={signalCount}
+              noise={noiseCount}
+              searchable={view === "focus" || view === "timeline"}
+              searchOpen={searchOpen}
+              onSearch={() => {
+                if (searchOpen) setQuery("");
+                setSearchOpen(!searchOpen);
+              }}
+              bell={{
+                count: reminders.due.length,
+                open: notesOpen,
+                setOpen: setNotesOpen,
+                list: <NotificationList {...reminders} />,
+              }}
+              onView={phoneView}
+            />
+            {searchOpen && (view === "focus" || view === "timeline") && (
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-ink-3" />
+                <input
+                  autoFocus
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search tasks"
+                  aria-label="Search tasks"
+                  enterKeyHint="search"
+                  className="h-11 w-full rounded-full bg-white/5 pl-10 pr-4 text-[15px] text-ink placeholder:text-ink-3 ring-1 ring-white/12"
+                />
+              </div>
+            )}
+          </>
+        ) : (
         <header className="flex flex-wrap items-center gap-x-5 gap-y-3">
           <div className="mr-auto">
             <h1 className="flex items-center gap-2.5 text-xl font-bold tracking-tight">
@@ -263,23 +337,11 @@ export default function MissionControl() {
             aria-live="polite"
             title={error ?? undefined}
           >
-            <span
-              className={cx(
-                "size-2 rounded-full",
-                error ? "bg-danger" : saving ? "animate-pulse bg-warning" : age !== null && age < 10 ? "bg-success" : "bg-warning",
-              )}
-            />
-            {error ? "Sync error" : saving ? "Saving…" : age !== null && age < 10 ? "Live" : "Reconnecting"}
+            <span className={cx("size-2 rounded-full", syncDot)} />
+            {syncLabel}
           </div>
 
-          <DayButton
-            on={dayOn}
-            onSignIn={() => {
-              setPlanning(true);
-              setView("plan");
-            }}
-            onSignOut={() => setSigningOut(true)}
-          />
+          <DayButton on={dayOn} onSignIn={startDay} onSignOut={() => setSigningOut(true)} />
 
           <div className="flex gap-2">
             <LiveButton live={live} />
@@ -309,9 +371,10 @@ export default function MissionControl() {
             </form>
           </div>
         </header>
+        )}
 
-        {/* ---- Pop-ups: one line, filed for you, lands in Noise ---- */}
-        <PopupBar />
+        {/* ---- Pop-ups: one line, filed for you, lands in Noise (on a phone: the + button) ---- */}
+        {!phone && <PopupBar />}
 
         {board?.warnings?.length ? (
           <div role="status" className="rounded-2xl px-4 py-3 text-sm text-ink-2 glass ring-1 ring-warning/40">
@@ -323,7 +386,13 @@ export default function MissionControl() {
           </div>
         ) : null}
 
-        {/* ---- Views ---- */}
+        {/* ---- Views (on a phone: the tab bar at the bottom) ---- */}
+        {phone && planning && view === "plan" && (
+          <p className="flex items-center gap-1.5 rounded-2xl bg-primary/20 px-3 py-2 text-xs font-semibold text-primary-hi">
+            <Sunrise className="size-3.5 shrink-0" /> Starting your day: pick from the recommendations, then Start my day
+          </p>
+        )}
+        {!phone && (
         <nav aria-label="Views" className="flex flex-wrap items-center gap-2 [&>[role=radiogroup]]:max-w-full [&>[role=radiogroup]]:overflow-x-auto [&>[role=radiogroup]]:[scrollbar-width:none] [&>[role=radiogroup]>*]:shrink-0">
           <Segmented
             label="View"
@@ -339,6 +408,7 @@ export default function MissionControl() {
               { value: "days", label: "Days" },
               { value: "tokens", label: "Tokens" },
               { value: "company", label: "Company" },
+              { value: "worries", label: "Worries" },
             ]}
           />
           {planning && view === "plan" && (
@@ -347,21 +417,21 @@ export default function MissionControl() {
             </span>
           )}
         </nav>
+        )}
 
-        {view !== "days" && view !== "tokens" && view !== "company" && (
+        {/* ---- Filters (on a phone: Signal/Noise and a button that opens the rest in a sheet) ---- */}
+        {listView && phone && (
+          <PhoneFilterRow
+            focus={isFocus}
+            type={type}
+            setType={setType}
+            active={activeFilters - Number(type !== "all") - Number(!!query)}
+            onOpen={() => setSheet("filters")}
+          />
+        )}
+        {listView && !phone && (
         <>
-        {/* ---- Filters (folded behind a button on phones) ---- */}
-        <button
-          onClick={() => setFiltersOpen((o) => !o)}
-          aria-expanded={filtersOpen}
-          className="inline-flex h-10 items-center gap-2 rounded-full px-4 text-sm font-semibold text-ink-2 glass-chip md:hidden"
-        >
-          <SlidersHorizontal className="size-4" /> Filters
-          {activeFilters > 0 && (
-            <span className="rounded-full bg-primary px-1.5 font-mono text-[11px] text-white">{activeFilters}</span>
-          )}
-        </button>
-        <div className={cx("flex-wrap items-center gap-2.5 rounded-3xl p-2.5 glass", filtersOpen ? "flex" : "hidden md:flex")}>
+        <div className="flex flex-wrap items-center gap-2.5 rounded-3xl p-2.5 glass">
           {isFocus && (
           <Segmented
             label="Signal or noise"
@@ -476,8 +546,50 @@ export default function MissionControl() {
         {view === "days" && <DaysView />}
         {view === "tokens" && <TokensView />}
         {view === "company" && <CompanyView />}
+        {view === "worries" && <WorriesView />}
+        {view === "more" && (
+          <MoreView
+            dayOn={dayOn}
+            onStartDay={startDay}
+            onEndDay={() => setSigningOut(true)}
+            doneCount={board!.doneToday.length}
+            signalLeft={signalCount}
+            noiseLeft={noiseCount}
+            onView={phoneView}
+            sync={{ label: syncLabel, dot: syncDot, detail: error ?? undefined }}
+            live={live}
+          />
+        )}
 
-        {view === "focus" && (
+        {view === "focus" && phone && (
+          <PhoneFocus
+            main={s.main}
+            dashboard={dashboard}
+            today={todayList}
+            todayWarn={todayWarn}
+            detour={detour}
+            noise={noise}
+            carried={carried}
+            backlog={backlog}
+            idleSignal={idleSignal}
+            idleNoise={idleNoise}
+            delegated={delegated}
+            doneToday={
+              hideDone
+                ? null
+                : board!.doneToday
+                    .filter((d) => !query || d.name.toLowerCase().includes(query.toLowerCase()))
+                    .map((d) => ({ id: d.id, name: d.name, signal: d.doneAs ? d.doneAs === "Signal" : !!d.focus && !d.noise }))
+            }
+            showSignal={showSignal}
+            showNoise={showNoise}
+            showBacklog={showBacklog}
+            dayOn={dayOn}
+            onStartDay={startDay}
+          />
+        )}
+
+        {view === "focus" && !phone && (
         <>
         {/* ---- Board ---- */}
         <div className="grid grid-cols-[minmax(0,1fr)] gap-5 xl:grid-cols-12">
@@ -519,13 +631,7 @@ export default function MissionControl() {
                 title="Today"
                 subtitle="Planned for today · feeds the task switch"
                 count={`${s.today.length}`}
-                warn={
-                  s.today.length > TODAY_TARGET.max
-                    ? `Over ${TODAY_TARGET.max}: move some back`
-                    : s.today.length < TODAY_TARGET.min
-                      ? `Plan at least ${TODAY_TARGET.min}`
-                      : undefined
-                }
+                warn={todayWarn}
                 tone="signal"
                 onDrop={drop}
                 dragging={!!dragId}
@@ -655,12 +761,16 @@ export default function MissionControl() {
       </div>
 
       {/* ---- Overlays ---- */}
-      <div className="fixed inset-x-4 bottom-4 z-40 mx-auto flex max-w-md flex-col gap-2" aria-live="assertive">
-        <div className="sm:hidden">
-          <LiveDock live={live} />
-        </div>
+      {/* Toasts sit at the bottom on wide screens; on a phone they drop from the top, over the top bar. */}
+      <div
+        className={cx(
+          "fixed mx-auto flex max-w-md flex-col gap-2",
+          phone ? "inset-x-3 top-[calc(env(safe-area-inset-top)+8px)] z-[45]" : "inset-x-4 bottom-4 z-40",
+        )}
+        aria-live="assertive"
+      >
         <DayWatch paused={signingOut} saving={saving} fresh={!error && age !== null && age < 10} onEndDay={() => setSigningOut(true)} />
-        <ReminderToasts {...reminders} />
+        <ReminderToasts {...reminders} ms={phone ? PHONE_TOAST_MS : undefined} />
         {saveError && (
           <div role="alert" className="animate-pop flex items-center gap-3 rounded-2xl p-3.5 glass-float ring-1 ring-danger/40">
             <p className="flex-1 text-sm text-ink">{saveError}</p>
@@ -671,10 +781,52 @@ export default function MissionControl() {
         )}
       </div>
 
-      {/* GPT Live sits in the corner on wide screens, and with the toasts on a phone. */}
-      <div className="fixed bottom-4 right-4 z-40 hidden w-[23rem] sm:block">
-        <LiveDock live={live} />
-      </div>
+      {/* GPT Live sits in the corner on wide screens, and just above the tab bar on a phone. */}
+      {phone ? (
+        <div className="fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+84px)] z-40 mx-auto max-w-md">
+          <LiveDock live={live} />
+        </div>
+      ) : (
+        <div className="fixed bottom-4 right-4 z-40 w-[23rem]">
+          <LiveDock live={live} />
+        </div>
+      )}
+
+      {phone && <TabBar view={view} onView={phoneView} onAdd={() => setSheet("add")} />}
+      {phone && sheet === "add" && (
+        <AddSheet
+          live={live}
+          onClose={() => setSheet(null)}
+          onTask={() => {
+            setSheet(null);
+            setAdding("type");
+          }}
+        />
+      )}
+      {phone && sheet === "filters" && (
+        <FilterSheet
+          focus={isFocus}
+          level={level}
+          setLevel={setLevel}
+          hideDone={hideDone}
+          setHideDone={setHideDone}
+          lowest={lowest}
+          setLowest={setLowest}
+          sort={sort}
+          setSort={setSort}
+          depts={depts}
+          setDepts={setDepts}
+          usedDepts={usedDepts}
+          onReset={() => {
+            setLevel("all");
+            setHideDone(true);
+            setLowest(false);
+            setSort("flow");
+            setDepts(new Set());
+          }}
+          onClose={() => setSheet(null)}
+        />
+      )}
 
       {detailsTask && <DetailsDrawer task={detailsTask} onClose={() => setDetailsId(null)} />}
       {signingOut && <SignOutDialog onClose={() => setSigningOut(false)} />}

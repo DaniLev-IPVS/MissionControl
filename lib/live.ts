@@ -9,7 +9,7 @@
 
 import { DASHBOARD_SLOTS, PRIORITIES, STATUS_GROUPS, TODAY_TARGET } from "./config";
 
-export const LIVE_VIEWS = ["focus", "plan", "timeline", "days", "tokens", "company"] as const;
+export const LIVE_VIEWS = ["focus", "plan", "timeline", "days", "tokens", "company", "worries"] as const;
 export type LiveView = (typeof LIVE_VIEWS)[number];
 
 export const MAX_PLAN = 1 + DASHBOARD_SLOTS + TODAY_TARGET.max;
@@ -134,6 +134,31 @@ export const LIVE_TOOLS = [
   },
   {
     type: "function",
+    name: "log_worries",
+    description:
+      "The worry dump. Log things the user is worried or concerned about and will need to tackle. Pass everything they said, in their words: Mission Control splits it into separate worries, ties each one to an open item that already tackles it, and recommends a task with a deadline for the rest. Shows the Worries view. Use it whenever the user voices worries or concerns, or asks for a worry, concern or thought dump. It doesn't create tasks unless create_tasks is true.",
+    parameters: obj(
+      {
+        text: { type: "string", description: "Everything the user said about what worries them, in their words" },
+        create_tasks: {
+          type: "boolean",
+          description: "Also create the recommended tasks in Noise right away. Only when the user asked for that.",
+        },
+      },
+      ["text"],
+    ),
+  },
+  {
+    type: "function",
+    name: "create_worry_tasks",
+    description:
+      "Create the recommended tasks, in Noise, for worries that nothing on the board tackles yet, and tie each worry to its task. Use after log_worries when the user says yes to creating them.",
+    parameters: obj({
+      scope: { type: "string", enum: ["last", "all"], description: "last: the worries from the last log_worries (default). all: every worry still waiting for a task." },
+    }),
+  },
+  {
+    type: "function",
     name: "end_day",
     description:
       "End the workday: log today's numbers, clear Main, Task switch, Today and idle work, and send unfinished planned work back to the to-do list marked as missed. Always ask the user to confirm before calling this.",
@@ -142,7 +167,7 @@ export const LIVE_TOOLS = [
   {
     type: "function",
     name: "show_view",
-    description: "Switch what the screen shows: focus (the board), plan, timeline, days (day log), tokens or company.",
+    description: "Switch what the screen shows: focus (the board), plan, timeline, days (day log), tokens, company or worries (the worry dump).",
     parameters: obj({ view: { type: "string", enum: LIVE_VIEWS } }, ["view"]),
   },
 ] as const;
@@ -178,6 +203,7 @@ How to work:
 - Do what the user asked with as few tool calls as possible. Several tasks, one action: one task_action call.
 - Ask before: ending the day, marking a mission or project done when it still has open items, cancelling anything, and replacing a plan the user already has running.
 - Only create a task when the user clearly asks for something that is not on the board.
+- Worries ("I'm worried that…", "what's bugging me is…", "worry dump", "concern dump"): call log_worries with everything they said. Then say in one breath how many were already covered by a task (name them briefly) and which need one, and ask whether to create those in Noise; on a yes, call create_worry_tasks.
 
 How to answer: one to three short spoken sentences. Say task names, never aliases. Say what changed and what Main is now when that changed. No markdown, no lists, no emoji. If a tool reports an error, say plainly what did not work.
 

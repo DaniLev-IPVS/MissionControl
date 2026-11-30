@@ -51,12 +51,23 @@ Every project, mission and task can carry two extra fields, shown in **Details**
 
 They sit beside Signal / Noise and change nothing about lanes, priority or the flow. **Draft with AI** (`/api/frame`, Sonnet) writes both from the item, the items above it and their Objectives (so the levels line up), what's under it, and its company project's goal; the draft shows in the fields and is saved only when you press **Keep**. Typed edits save when you leave the field. A task with no Objective of its own shows its nearest parent's on the Main card. Like delegation they live in Neon (`task_frames`, `lib/frames.ts`), so both boards get them with no new Notion columns. The company projects' own goal and "how we'll know" in the Company view stay where they are; these fields are for the Notion items under them.
 
+## Worries: the worry dump
+
+The **Worries** view (and GPT Live) takes a ramble about whatever is worrying you, typed or dictated, and keeps it as its own list tied to the board.
+
+- **Sorting** (`/api/worries`, Sonnet): the ramble is split into separate worries (repeats merged). Each one is tied to the open task, mission or project that would really take care of it, or, when nothing does, set aside with a recommended task: a first action, the mission it belongs under, a recommended deadline and priority. Nothing on the board changes until you say so.
+- **Statuses**: **Worry in** (nothing tackles it yet) → **Task allotted** (tied to a task; the card shows whether that task is Signal, Noise or on the to-do list, with its due date) → **Complete** or **Cancelled**.
+- **Needs a task**: edit the suggested name, deadline or priority, then **Create in Noise** (or **Create all**). The task lands in Noise like a pop-up and the worry is tied to it. **Tie to a task** links one you already have; **Unneeded** cancels the worry.
+- **Sync**: the task leads. When it is done the worry is complete, when it is cancelled so is the worry, and a reopened task puts its worry back. The list syncs whenever it is read (every 15s while the view is open).
+- **GPT Live**: say "I'm worried that…" or "worry dump"; the `log_worries` tool logs it and reads back what's covered, and `create_worry_tasks` makes the Noise tasks on a yes.
+- Stored in Neon (`worries`, `lib/worries.ts`), so it needs nothing in Notion. On the mock board it lives in memory.
+
 ## GPT Live: talk to the board
 
 The **Live** button in the header (or `L`) opens a voice session with OpenAI's GPT Live. You talk, it answers out loud, and it changes the board for you: "start my day", "what should I work on?", "make the proposal Main", "mark the bank call done", "something came up: reply to the accountant", "push captions back to the to-do list", "end my day".
 
 - **How it's wired:** the browser's microphone and speaker connect straight to OpenAI over WebRTC. `/api/live` only opens the session, so the key never reaches the browser. The voice model (`gpt-live-1.1`) listens and speaks; a backend text model (`gpt-6-luna`) does the thinking and calls the board tools in `lib/live.ts`. Each tool call arrives in the browser and runs through the same flow functions and server actions as the buttons (`lib/liveActions.ts`), so a spoken change is optimistic, saved to Notion and undone on failure exactly like a click.
-- **What it can do:** read the board, recommend a day, set the plan and start the day, end the day, and on any task: done, blocked, unblock, make Main, idle, resume, delegate, take back, work on noise, move between Today / Task switch / to-do / Noise, add, rename, re-prioritise, set a due date, change status, split. It asks before ending the day, closing a mission or project that still has open items, and cancelling.
+- **What it can do:** read the board, log a worry dump, recommend a day, set the plan and start the day, end the day, and on any task: done, blocked, unblock, make Main, idle, resume, delegate, take back, work on noise, move between Today / Task switch / to-do / Noise, add, rename, re-prioritise, set a due date, change status, split. It asks before ending the day, closing a mission or project that still has open items, and cancelling.
 - **What it sees:** task names, lanes, priorities and due dates go to OpenAI. The company master does not: "what should I work on" is answered by the existing Claude recommender (`/api/plan`), and only its picks are passed on.
 - **Cost:** billed to the OpenAI account behind `GPT_LIVE_KEY`: $0.05 per minute of open session, plus the backend model's tokens. The dock shows the running time, the mic can be muted, and a session ends by itself after 5 minutes of silence.
 - **Setup:** `GPT_LIVE_KEY` (an OpenAI API key). Optional: `GPT_LIVE_MODEL`, `GPT_LIVE_BACKEND_MODEL`, `GPT_LIVE_VOICE`. Without the key the button explains what is missing.
@@ -97,6 +108,7 @@ The **Company** view holds the company master: the legal entities and brands, ea
 - `scripts/company-sync.mjs`: copies the company master into each project's folder.
 - `lib/live.ts`, `lib/liveActions.ts`, `lib/useLive.ts`, `app/api/live`, `components/LiveVoice.tsx`: GPT Live (voice): the tools and instructions, the tool runner, the WebRTC session, the route that opens it, and the header button and dock.
 - `lib/frames.ts`, `app/api/frame`, `components/FrameFields.tsx`: Objective and Win Condition (storage, AI draft, the Details section and Main card read-out).
+- `lib/worries.ts`, `lib/worry-types.ts`, `lib/worryTasks.ts`, `app/api/worries`, `app/worry-actions.ts`, `components/WorriesView.tsx`: the worry dump (storage and task sync, AI sorting, creating the Noise tasks, the view).
 - `lib/mock.ts` and `app/api/dev/simulate`: fake board for local development with no Notion token.
 
 ## Local development

@@ -36,6 +36,8 @@ import {
 } from "./flow";
 import { EDITABLE_STATUSES, LIVE_VIEWS, MAX_BOARD_CHARS, MAX_PLAN, TASK_ACTIONS, type LiveView, type TaskAction } from "./live";
 import type { Change, NewTask, Task, TaskPatch } from "./types";
+import type { Worry } from "./worry-types";
+import { createTasksForWorries } from "./worryTasks";
 
 // ---- Aliases: the model says t12, never a Notion id ----------------------------------------
 export type Aliases = { of: (id: string) => string; id: (alias: string) => string | undefined };
@@ -223,6 +225,10 @@ export async function runLiveTool(name: string, args: Args, env: LiveEnv): Promi
       return editTask(env, args);
     case "split_task":
       return splitTask(env, args);
+    case "log_worries":
+      return logWorries(env, args);
+    case "create_worry_tasks":
+      return createWorryTasksTool(env, args);
     case "end_day":
       return endDay(env, args);
     case "show_view": {
@@ -234,6 +240,59 @@ export async function runLiveTool(name: string, args: Args, env: LiveEnv): Promi
     default:
       return { ok: false, error: `Unknown tool "${name}".` };
   }
+}
+
+// ---- Worry dump ---------------------------------------------------------------------------------
+// The worries from the last log_worries in this browser, for "yes, create them".
+let lastWorryIds: number[] = [];
+
+async function fetchWorries(): Promise<Worry[]> {
+  const res = await fetch("/api/worries", { cache: "no-store" });
+  const data = (await res.json().catch(() => ({}))) as { worries?: Worry[]; error?: string };
+  if (!res.ok) throw new Error(data.error ?? "Couldn't read the worry list.");
+  return data.worries ?? [];
+}
+
+async function logWorries(env: LiveEnv, args: Args) {
+  const text = typeof args.text === "string" ? args.text.trim() : "";
+  if (!text) return { ok: false, error: "Nothing to log: pass what the user said." };
+  const res = await fetch("/api/worries", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { worries?: Worry[]; note?: string; error?: string };
+  if (!res.ok) return { ok: false, error: data.error ?? "The worries couldn't be logged." };
+  const worries = data.worries ?? [];
+  lastWorryIds = worries.map((w) => w.id);
+  env.setView("worries");
+  const byId = new Map(env.mc().tasks.map((t) => [t.id, t]));
+  const covered = worries
+    .filter((w) => w.status === "allotted")
+    .map((w) => ({ worry: w.text, task: (w.taskId && byId.get(w.taskId)?.name) || w.taskName }));
+  const needsTask = worries
+    .filter((w) => w.status === "worried")
+    .map((w) => ({ worry: w.text, suggested_task: w.suggestion?.name ?? null, due: w.suggestion?.due ?? null }));
+  let created = false;
+  if (args.create_tasks === true && needsTask.length) created = await createTasksForWorries(env.mc(), worries);
+  if (worries.length) env.note(`Logged ${worries.length} ${worries.length === 1 ? "worry" : "worries"}${created ? ", tasks added to Noise" : ""}`);
+  return { ok: true, note: data.note, covered, needs_task: needsTask, tasks_created: created };
+}
+
+async function createWorryTasksTool(env: LiveEnv, args: Args) {
+  let all: Worry[];
+  try {
+    all = await fetchWorries();
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+  const wanted = args.scope === "all" ? all.filter((w) => w.status === "worried") : all.filter((w) => w.status === "worried" && lastWorryIds.includes(w.id));
+  if (!wanted.length) return { ok: false, error: "No worries are waiting for a task." };
+  const ok = await createTasksForWorries(env.mc(), wanted);
+  if (!ok) return FAILED;
+  await tick();
+  env.note(`Added ${wanted.length} ${wanted.length === 1 ? "task" : "tasks"} to Noise for your worries`);
+  return { ok: true, created_in_noise: wanted.map((w) => w.suggestion?.name ?? w.text) };
 }
 
 async function recommendDay(env: LiveEnv) {

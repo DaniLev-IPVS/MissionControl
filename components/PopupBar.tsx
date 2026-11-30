@@ -6,14 +6,14 @@ import { LEVEL_LABELS } from "@/lib/config";
 import { addTask, draftTask, type Lane, type Plan } from "@/lib/flow";
 import { useDictation } from "@/lib/hooks";
 import type { PopupItem } from "@/lib/types";
-import { cx, useLatest, useMC } from "./ui";
+import { cx, useLatest, useMC, type MC } from "./ui";
 
 // The bar at the top of the page: type or dictate what just came up, press Enter. Sonnet pulls
 // out each thing in it, gives it a clean name, and files it under the mission and department it
 // belongs to (or a new mission when several things share a goal). The tasks land in Noise, so
 // the plan stays untouched until you decide what to do with them.
 
-type Shown = { name: string; level: PopupItem["level"]; where: string; container: boolean };
+export type Shown = { name: string; level: PopupItem["level"]; where: string; container: boolean };
 type Entry = { key: number; raw: string; state: "sorting" | "added" | "failed"; items: Shown[] };
 
 const SORTING_TIMEOUT_MS = 25_000;
@@ -36,6 +36,35 @@ async function sortIt(text: string): Promise<PopupItem[]> {
   } catch {
     return asTyped; // slow or offline: add it anyway, as typed and without a home
   }
+}
+
+/**
+ * File what came up: Sonnet splits and names it, each thing lands in Noise under the mission it
+ * belongs to. `mc` is read after sorting, since the board may have moved on in the meantime.
+ * Used by the bar on wide screens and by the + sheet on a phone.
+ */
+export async function addPopup(raw: string, mc: () => MC): Promise<{ ok: boolean; items: Shown[] }> {
+  const items = await sortIt(raw);
+  const { tasks, today, apply, taskById } = mc();
+  const hasKids = new Set(items.map((i) => i.parentKey).filter(Boolean));
+  const tempOf = new Map<string, string>(); // item key -> temp id of the new task
+  const plan: Plan = { changes: [], creates: [] };
+  const shown: Shown[] = [];
+  let current = tasks;
+  for (const item of items) {
+    const parentId = item.parentKey ? (tempOf.get(item.parentKey) ?? null) : item.parentId && taskById(item.parentId) ? item.parentId : null;
+    // A new mission or project that holds tasks from this pop-up is structure, not noise:
+    // its tasks carry the noise and show it as their parent.
+    const container = item.level !== "task" && hasKids.has(item.key);
+    const lane: Lane = container ? "backlog" : "noise";
+    const p = addTask(current, today, { name: item.name, lane, level: item.level, parentId, departmentIds: item.departmentIds, due: item.due });
+    plan.creates.push(...p.creates);
+    plan.changes.push(...p.changes);
+    if (p.creates[0]) tempOf.set(item.key, p.creates[0].tempId);
+    current = [...current, ...p.creates.map(draftTask)];
+    shown.push({ name: item.name, level: item.level, where: parentId ? item.where : item.where.split(" › ")[0] ?? "", container });
+  }
+  return { ok: await apply(plan), items: shown };
 }
 
 export function PopupBar() {
@@ -72,28 +101,7 @@ export function PopupBar() {
     const key = ++seq.current;
     setEntries((list) => [{ key, raw, state: "sorting" as const, items: [] }, ...list].slice(0, 4));
 
-    const items = await sortIt(raw);
-    // The board may have moved on while this was being sorted: read it fresh.
-    const { tasks, today, apply, taskById } = latest.current;
-    const hasKids = new Set(items.map((i) => i.parentKey).filter(Boolean));
-    const tempOf = new Map<string, string>(); // item key -> temp id of the new task
-    const plan: Plan = { changes: [], creates: [] };
-    const shown: Shown[] = [];
-    let current = tasks;
-    for (const item of items) {
-      const parentId = item.parentKey ? (tempOf.get(item.parentKey) ?? null) : item.parentId && taskById(item.parentId) ? item.parentId : null;
-      // A new mission or project that holds tasks from this pop-up is structure, not noise:
-      // its tasks carry the noise and show it as their parent.
-      const container = item.level !== "task" && hasKids.has(item.key);
-      const lane: Lane = container ? "backlog" : "noise";
-      const p = addTask(current, today, { name: item.name, lane, level: item.level, parentId, departmentIds: item.departmentIds, due: item.due });
-      plan.creates.push(...p.creates);
-      plan.changes.push(...p.changes);
-      if (p.creates[0]) tempOf.set(item.key, p.creates[0].tempId);
-      current = [...current, ...p.creates.map(draftTask)];
-      shown.push({ name: item.name, level: item.level, where: parentId ? item.where : item.where.split(" › ")[0] ?? "", container });
-    }
-    const ok = await apply(plan);
+    const { ok, items: shown } = await addPopup(raw, () => latest.current);
     update(key, { state: ok ? "added" : "failed", items: shown });
     setTimeout(() => setEntries((list) => list.filter((e) => e.key !== key)), SHOW_MS);
   }

@@ -11,7 +11,8 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export const viewport: Viewport = { themeColor: "#05060b" };
+// viewportFit "cover" lets the phone layout pad itself around the notch and home bar (safe-area insets).
+export const viewport: Viewport = { themeColor: "#05060b", viewportFit: "cover" };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (

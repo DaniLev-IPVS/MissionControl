@@ -32,6 +32,7 @@ export function IdleMenu({
   onClose,
   className,
   style,
+  startDelegated = false,
 }: {
   onPick: (min: number | null) => void;
   /** Delegated to someone. `expectBy` is a day (YYYY-MM-DD), an exact time (ISO), or null. */
@@ -39,8 +40,10 @@ export function IdleMenu({
   onClose: () => void;
   className?: string;
   style?: React.CSSProperties;
+  /** Open on the Delegated side (the phone's "Delegate to someone" row). */
+  startDelegated?: boolean;
 }) {
-  const [delegated, setDelegated] = useState(false);
+  const [delegated, setDelegated] = useState(startDelegated);
   const [custom, setCustom] = useState("");
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");

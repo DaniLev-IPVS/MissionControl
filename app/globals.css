@@ -187,3 +187,23 @@ select, input[type="date"], input[type="number"] { color-scheme: dark; }
 @media (prefers-reduced-motion: reduce) {
   .live-bar-on { animation: none; height: 10px; }
 }
+
+/* Phone layout: sheets slide up, the bell's list drops down, the dimmer behind them fades in. */
+@keyframes sheet-up {
+  from { transform: translateY(100%); }
+  to { transform: none; }
+}
+@keyframes drop-down {
+  from { transform: translateY(-10px) scale(0.98); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.animate-sheet { animation: sheet-up 260ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.animate-drop { animation: drop-down 180ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.animate-fade { animation: fade-in 180ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .animate-sheet, .animate-drop, .animate-fade { animation: none; }
+}

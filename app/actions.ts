@@ -9,6 +9,8 @@ import { ALL_STATUSES, BOARD_TAG, FOCUS, LEVELS, PRIORITIES, USE_MOCK } from "@/
 import { DAY_LOOKBACK, PUSH_MIN, workingDay } from "@/lib/days";
 import { saveDelegation } from "@/lib/delegation";
 import { saveFrame } from "@/lib/frames";
+import { updateWorry } from "@/lib/worries";
+import type { WorryLink } from "@/lib/worry-types";
 import { mockCreate, mockCreateDay, mockUpdate, mockUpdateDay } from "@/lib/mock";
 import { setWorkingUntil } from "@/lib/overtime";
 import { createDay, createTaskInNotion, updateDay, updateTaskInNotion } from "@/lib/notion";
@@ -121,6 +123,36 @@ export async function applyChanges(changes: Change[], creates: NewTask[] = []): 
     return { ok: false, error: err instanceof Error ? err.message : String(err), created: [], warnings: [] };
   } finally {
     updateTag(BOARD_TAG); // refresh the board whatever happened
+  }
+}
+
+/** Create the recommended tasks for some worries (in Noise) and tie each worry to its new task.
+ *  Runs as the `apply` runner, so the board shows the tasks at once and reverts if Notion fails. */
+export async function createWorryTasks(changes: Change[], creates: NewTask[], links: WorryLink[]): Promise<SaveResult> {
+  try {
+    if (links.length > 20 || links.some((l) => !Number.isInteger(l.worryId) || l.worryId <= 0 || !ID.test(l.tempId)))
+      throw new Error("Bad worry link");
+    const res = await writeChanges(changes, creates);
+    const realId = new Map(res.created.map((c) => [c.tempId, c.id]));
+    const nameOf = new Map(creates.map((c) => [c.tempId, c.name]));
+    const errors = [...res.errors];
+    for (const l of links) {
+      const id = realId.get(l.tempId);
+      if (!id) continue;
+      try {
+        await updateWorry(l.worryId, { status: "allotted", taskId: id, taskName: nameOf.get(l.tempId) ?? null, suggestion: null, resolvedAt: null });
+      } catch (err) {
+        console.error("tying a worry to its task failed", l.worryId, err);
+        errors.push("The task was created, but couldn't be tied to its worry.");
+      }
+    }
+    return errors.length
+      ? { ok: false, error: errors[0], created: res.created, warnings: res.warnings }
+      : { ok: true, created: res.created, warnings: res.warnings };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err), created: [], warnings: [] };
+  } finally {
+    updateTag(BOARD_TAG);
   }
 }
 
