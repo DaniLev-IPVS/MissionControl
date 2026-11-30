@@ -36,6 +36,7 @@ import type { EstimateSuggestion } from "@/lib/estimate";
 import { useNow } from "@/lib/hooks";
 import { dayInZone, shiftDay, weekdayOf, WEEKDAYS, zonedInstant, type DayHours, type SchedulerSettings } from "@/lib/schedule";
 import type { ScheduleSummary, WeekBlock, WeekData, WeekSlot, WeekTask } from "@/lib/scheduler";
+import { useLiveScreen } from "@/lib/liveScreen";
 import { cx, deptHue, Modal, Switch, useMC } from "./ui";
 
 // The Calendar view: the week the scheduler planned. Busy time from Google (grey), focus blocks
@@ -158,11 +159,16 @@ export function CalendarView() {
     [start],
   );
 
+  // GPT Live or Claude Code re-planned or changed the calendar: show it right away.
+  const calendarSeq = useLiveScreen((s) => s.calendarSeq);
   useEffect(() => {
     load();
     const id = setInterval(load, 30000);
     return () => clearInterval(id);
   }, [load]);
+  useEffect(() => {
+    if (calendarSeq) void load();
+  }, [calendarSeq, load]);
 
   // Back from Google's consent screen: say how it went (once).
   useEffect(() => {
@@ -615,6 +621,7 @@ function DayColumn({
         return (
           <div
             key={s.id}
+            data-task-id={s.taskId}
             className={cx(
               "group absolute overflow-hidden rounded-md border-l-[3px] text-left shadow-[0_6px_16px_-8px_rgb(0_0_0/0.8)]",
               s.inProgress && "ring-1 ring-primary-hi/70",
@@ -720,6 +727,7 @@ function DayList({
       node: (
         <button
           onClick={() => onSlot(s)}
+          data-task-id={s.taskId}
           className={cx("flex w-full items-center gap-3 rounded-2xl border-l-[3px] px-3 py-2.5 text-left glass", s.inProgress && "ring-1 ring-primary-hi/60")}
           style={{ borderLeftColor: `hsl(${hue} 85% 65%)` }}
         >

@@ -60,6 +60,7 @@ export function TaskBoard({ rows, by }: { rows: DbTask[]; by: ViewConfig["boardB
           {g.tasks.map((t) => (
             <article
               key={t.id}
+              data-task-id={t.id}
               draggable={!db.readOnly}
               onDragStart={(e) => e.dataTransfer.setData("text/plain", `${t.id}|${g.key}`)}
               className="cursor-grab space-y-1.5 rounded-xl bg-white/[0.05] p-2.5 ring-1 ring-white/8 hover:bg-white/[0.08] active:cursor-grabbing"

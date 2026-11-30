@@ -22,9 +22,11 @@ type State = {
   /** A draft GPT Live wants on screen; the Plan view takes it when `seq` changes. */
   staged: { seq: number; at: number; order: string[] } | null;
   spot: { seq: number; ids: string[] } | null;
+  /** Bumped after the calendar was re-planned or changed: the Calendar view loads again. */
+  calendarSeq: number;
 };
 
-let state: State = { rec: null, draft: null, staged: null, spot: null };
+let state: State = { rec: null, draft: null, staged: null, spot: null, calendarSeq: 0 };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<State>) => {
   state = { ...state, ...patch };
@@ -35,7 +37,7 @@ const subscribe = (l: () => void) => {
   return () => listeners.delete(l);
 };
 const getState = () => state;
-const SERVER: State = { rec: null, draft: null, staged: null, spot: null };
+const SERVER: State = { rec: null, draft: null, staged: null, spot: null, calendarSeq: 0 };
 
 export function useLiveScreen<T>(pick: (s: State) => T): T {
   return useSyncExternalStore(subscribe, () => pick(state), () => pick(SERVER));
@@ -82,6 +84,7 @@ export const publishDraft = (draft: string[] | null) => {
 };
 let seq = 0;
 export const stageDraft = (order: string[]) => set({ staged: { seq: ++seq, at: Date.now(), order } });
+export const refreshCalendar = () => set({ calendarSeq: state.calendarSeq + 1 });
 export const spotlight = (ids: string[]) => {
   if (ids.length) set({ spot: { seq: ++seq, ids } });
 };
@@ -135,4 +138,5 @@ export type ScreenControl<V extends string> = {
   setView: (view: V) => void;
   setFilters: (f: ScreenFilters) => void;
   clearFilters: () => void;
+  openProfile: () => void;
 };

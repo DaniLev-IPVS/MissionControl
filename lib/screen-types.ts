@@ -2,7 +2,7 @@
 // /api/screen. One shape for both, run by the same code in the browser (lib/screenRunner.ts).
 // Tasks are named by Notion page id, by exact name, or (in GPT Live) by alias like t12.
 
-export const SCREEN_VIEWS = ["focus", "plan", "timeline", "knowhow", "days", "tokens", "company", "worries"] as const;
+export const SCREEN_VIEWS = ["focus", "plan", "calendar", "database", "timeline", "knowhow", "days", "tokens", "company", "worries"] as const;
 export type ScreenView = (typeof SCREEN_VIEWS)[number];
 
 export type ScreenFilterArgs = {
@@ -27,6 +27,8 @@ export type ScreenCommand =
       /** Open one item's details panel. */
       open?: string;
       close_details?: boolean;
+      /** Open the Profile & integrations sheet. */
+      profile?: boolean;
       filters?: ScreenFilterArgs;
       /** Reset every filter first (then apply `filters`, if any). */
       clear_filters?: boolean;

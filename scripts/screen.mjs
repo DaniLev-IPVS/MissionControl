@@ -3,9 +3,9 @@
 // tab picks the command up within ~2 seconds and shows it; the answer is printed as JSON.
 //
 //   npm run screen -- recommend [--fresh]              open the recommendations (same list for everyone)
-//   npm run screen -- show --view plan                 switch view: focus plan timeline knowhow days tokens company worries
+//   npm run screen -- show --view plan                 switch view: focus plan calendar database timeline knowhow days tokens company worries
 //   npm run screen -- show --highlight "Name" "Other"  point at items (name, part of a name, or Notion page id)
-//   npm run screen -- show --open "Name"               open an item's details   (--close to close them)
+//   npm run screen -- show --open "Name"               open an item's details   (--close to close them, --profile for the profile sheet)
 //   npm run screen -- show --dept Sales --type noise --level task --search bank --sort due --show-done --clear
 //   npm run screen -- stage "First" "Second" "Third"  lay out a plan draft in the Plan view (not saved)
 //   npm run screen -- '{"action":"show","view":"focus"}'   any command as JSON
@@ -58,6 +58,7 @@ function parse(a) {
     else if (flag === "--highlight") cmd.highlight = many();
     else if (flag === "--open") cmd.open = one();
     else if (flag === "--close") cmd.close_details = true;
+    else if (flag === "--profile") cmd.profile = true;
     else if (flag === "--clear") cmd.clear_filters = true;
     else if (flag === "--dept") filters.departments = many();
     else if (flag === "--type") filters.type = one();

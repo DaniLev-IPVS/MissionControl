@@ -21,7 +21,7 @@ export type RunnerEnv = {
 };
 
 /** Views that list tasks, where a spotlight can land. */
-const LIST_VIEWS: ScreenView[] = ["focus", "plan", "timeline", "knowhow"];
+const LIST_VIEWS: ScreenView[] = ["focus", "plan", "calendar", "database", "timeline", "knowhow"];
 const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const bare = (id: string) => id.replace(/-/g, "").toLowerCase();
 
@@ -124,8 +124,12 @@ export async function runScreenCommand(cmd: ScreenCommand, env: RunnerEnv): Prom
       out.opened = label(t);
     } else unknown.push(cmd.open);
   } else if (cmd.close_details) env.closeDetails();
+  if (cmd.profile) {
+    env.screen.openProfile();
+    out.opened_profile = true;
+  }
   if (unknown.length) out.unknown = unknown;
-  out.showing = env.screen.view();
+  out.showing = cmd.view ?? env.screen.view(); // the view only updates after the next render
   return out;
 }
 

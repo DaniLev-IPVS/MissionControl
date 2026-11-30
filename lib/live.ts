@@ -167,14 +167,49 @@ export const LIVE_TOOLS = [
   },
   {
     type: "function",
+    name: "get_calendar",
+    description:
+      "Read the calendar for a day and show the Calendar view: which task is planned when, focus blocks, busy times from Google, tasks at risk of missing their due date, tasks that need a length before they can be planned. Changes nothing. Use it for 'what's on today / this afternoon / tomorrow', 'when am I doing X', 'is my day full'.",
+    parameters: obj({
+      day: { type: "string", description: "today (default), tomorrow, or YYYY-MM-DD" },
+      show: { type: "boolean", description: "Switch the screen to the Calendar view (default true)" },
+    }),
+  },
+  {
+    type: "function",
+    name: "plan_calendar",
+    description:
+      "CHANGES the calendar: runs the planner, which fills the working hours (or the focus blocks) with open tasks by urgency, writes the slots and pushes them to Google Calendar. Shows the Calendar view. Only when the user clearly asks to plan, fill or re-plan their calendar or schedule.",
+    parameters: obj({}),
+  },
+  {
+    type: "function",
+    name: "set_lengths",
+    description:
+      "Set how long tasks take (minutes, 5 to 480). The calendar planner needs a length to place a task; the calendar re-plans afterwards. Only when the user gives or agrees to lengths.",
+    parameters: obj(
+      { items: { type: "array", items: obj({ task: alias("a task"), minutes: { type: "number" } }, ["task", "minutes"]) } },
+      ["items"],
+    ),
+  },
+  {
+    type: "function",
+    name: "move_to_sprint",
+    description:
+      "Move tasks into a sprint: current, next, future, a sprint's name, or none (out of every sprint). Sprints roll over by themselves; this is for moving work by hand when the user asks.",
+    parameters: obj({ tasks: { type: "array", items: alias("a task") }, sprint: { type: "string", description: "current, next, future, a sprint name, or none" } }, ["tasks", "sprint"]),
+  },
+  {
+    type: "function",
     name: "show_on_screen",
     description:
-      "Change what the screen shows, without changing any task: switch view, point at items (scrolls to them and lights them up), open an item's details, filter or search the board. Views: focus (the board), plan (plan + recommendations + all open work), timeline, knowhow, days (day log), tokens, company, worries. Use it whenever you talk about specific items, and for every 'show me', 'pull up', 'open', 'let me see', 'filter'. Call it once with everything at the same time.",
+      "Change what the screen shows, without changing any task: switch view, point at items (scrolls to them and lights them up), open an item's details, filter or search the board. Views: focus (the board), plan (plan + recommendations + all open work), calendar (the week's planned slots, focus blocks and Google events), database (tasks, departments and sprints as tables), timeline, knowhow, days (day log), tokens, company, worries. profile opens the Profile & integrations sheet. Use it whenever you talk about specific items, and for every 'show me', 'pull up', 'open', 'let me see', 'filter'. Call it once with everything at the same time.",
     parameters: obj({
       view: { type: "string", enum: SCREEN_VIEWS },
       highlight: { type: "array", items: alias("an item to point at"), description: "Items to scroll to and light up" },
       open: alias("an item whose details panel to open"),
       close_details: { type: "boolean" },
+      profile: { type: "boolean", description: "Open the Profile & integrations sheet (Claude, GPT Live, Google Calendar, Notion, Neon)" },
       clear_filters: { type: "boolean", description: "Reset every filter first" },
       filters: obj({
         type: { type: "string", enum: ["all", "signal", "noise"], description: "Only signal lanes, only noise, or all" },
@@ -199,7 +234,7 @@ export type LiveToolName = (typeof LIVE_TOOLS)[number]["name"];
 /** What the voice model is told: how to sound, and to hand everything about the board over. */
 export const VOICE_INSTRUCTIONS = `You are the voice of Mission Control, a signal-over-noise focus board for one person who runs several projects and gets pulled off the main one.
 
-How you sound: calm, direct, quick. One or two short sentences. No filler, no lists read aloud, no pep talk. Say task names the way they are written. Reply in the language the user speaks.
+How you sound: British. Speak with a natural, educated southern English accent (Received Pronunciation) and use British English: British words and phrasing ("brilliant", "sorted", "fortnight", "half past four"), 24-hour or "half past" style times, dates as "the 3rd of December". Understated and dry rather than gushing; never a caricature, no "guv'nor", no "cheerio". Calm, direct, quick. One or two short sentences. No filler, no lists read aloud, no pep talk. Say task names the way they are written. If the user speaks a language other than English, reply in that language.
 
 What you do: anything about tasks, the plan, the day, what to work on, changing the board, or showing something on the screen ("show me", "pull up", "open") is handed to your backend, which reads the real board, edits it and changes what the screen shows. Showing something never changes the plan. Never guess what is on the board and never claim a change happened unless the backend says it did. While it works, a few words are enough ("One sec", "On it").
 
@@ -217,9 +252,11 @@ How the board works:
 - Noise is unplanned work: pop-ups and close due dates. "Working on noise" is noise the user chose to do anyway. Signal is what was planned.
 - Idle means handed to an AI session; delegated means handed to a person. Neither is the user's to do right now.
 - A day runs while anything sits in Main, Task switch or Today. Starting the day = plan_day. Ending it = end_day.
+- Calendar: the planner places open tasks into the working hours (or inside focus blocks) by urgency and syncs them with Google Calendar. A task needs a length (minutes) to be placed. get_calendar reads it; plan_calendar changes it; set_lengths fills lengths.
+- Sprints: every task can sit in a sprint (current, next, future). They roll over by themselves.
 
 The screen: the user watches Mission Control while you talk. Work like an assistant organizing the board in front of them, so they see what you say:
-- SHOW is not CHANGE. "Show me", "pull up", "open", "let me see", "what are my recommendations", "what's in noise" only change the display: recommend_day, show_on_screen, stage_plan. Never call plan_day, task_action, add_tasks, edit_task, split_task or end_day for those. Change the board only when the user clearly asks for a change ("start my day with these", "put X in today", "mark it done", "save that plan"). When unsure, show it and ask.
+- SHOW is not CHANGE. "Show me", "pull up", "open", "let me see", "what are my recommendations", "what's in noise", "what's on my calendar" only change the display: recommend_day, show_on_screen, stage_plan, get_calendar. Never call plan_day, task_action, add_tasks, edit_task, split_task, end_day, plan_calendar, set_lengths or move_to_sprint for those. Change the board only when the user clearly asks for a change ("start my day with these", "put X in today", "mark it done", "save that plan"). When unsure, show it and ask.
 - Recommendations: recommend_day puts them on screen and gives you the same list. Say the top few briefly; they can read the rest.
 - When you talk about specific items, point at them with show_on_screen highlight (one call, together with any view or filter). Changes you make are lit up automatically, no extra call needed.
 - To propose a plan the user can look at first: stage_plan. When they say yes or "save it", plan_day with use_screen_draft (it saves what is on screen, including their own edits).
@@ -233,7 +270,7 @@ How to work:
 - Only create a task when the user clearly asks for something that is not on the board.
 - Worries ("I'm worried that…", "what's bugging me is…", "worry dump", "concern dump"): call log_worries with everything they said. Then say in one breath how many were already covered by a task (name them briefly) and which need one, and ask whether to create those in Noise; on a yes, call create_worry_tasks.
 
-How to answer: one to three short spoken sentences. Say task names, never aliases. Say what changed and what Main is now when that changed. No markdown, no lists, no emoji. If a tool reports an error, say plainly what did not work.
+How to answer: in British English (spelling and phrasing: "organise", "colour", "fortnight", "half past four"), since a British voice reads your answer aloud. One to three short spoken sentences. Say task names, never aliases. Say what changed and what Main is now when that changed. No markdown, no lists, no emoji. If a tool reports an error, say plainly what did not work.
 
 Today is ${new Date().toDateString()}.
 

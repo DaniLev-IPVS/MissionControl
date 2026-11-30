@@ -172,7 +172,7 @@ function Row({ task, depth, cols, selected, onSelect }: { task: DbTask; depth: n
 
   return (
     <>
-      <tr className={cx("group border-b border-white/5 hover:bg-white/[0.03]", selected && "bg-primary/8", done && "opacity-60")}>
+      <tr data-task-id={task.id} className={cx("group border-b border-white/5 hover:bg-white/[0.03]", selected && "bg-primary/8", done && "opacity-60")}>
         <td className="px-2 py-0.5">
           <input type="checkbox" aria-label={`Select ${task.name}`} checked={selected} onChange={(e) => onSelect(e.target.checked)} className="accent-primary opacity-40 group-hover:opacity-100 checked:opacity-100" />
         </td>

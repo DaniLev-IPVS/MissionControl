@@ -21,7 +21,7 @@ Read `company/PORTFOLIO.md` for the current goals, roadmaps and priority order b
 When Dani asks to "pull up", "show", "open" or "point at" something, put it on the open Mission Control tab, not only in the chat: `npm run screen -- …` (see `scripts/screen.mjs`). The tab picks it up within about 2 seconds and the command prints what it showed. It never changes a task.
 
 - `npm run screen -- recommend`: opens the Plan view's recommendations and prints them. This is the same list GPT Live and the panel show (add `--fresh` only when he asks for new ones)
-- `npm run screen -- show --view plan|focus|timeline|knowhow|days|tokens|company|worries`
+- `npm run screen -- show --view plan|focus|calendar|database|timeline|knowhow|days|tokens|company|worries`, or `show --profile` for the Profile & integrations sheet
 - `npm run screen -- show --highlight "Name" …`: scroll to items and light them up. `--open "Name"` opens details. Filters: `--dept Sales --type noise --level task --search … --sort due --clear`
 - `npm run screen -- stage "First" "Second" …`: lays out a plan draft in the Plan view, not saved
 

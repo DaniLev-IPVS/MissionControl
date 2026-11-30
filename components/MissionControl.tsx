@@ -172,6 +172,7 @@ export default function MissionControl() {
           setDepts(new Set());
           setHideDone(true);
         },
+        openProfile: () => setProfileOpen(true),
       },
       closeDetails: () => setDetailsId(null),
     }),

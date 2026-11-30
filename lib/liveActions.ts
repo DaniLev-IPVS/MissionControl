@@ -3,6 +3,8 @@
 // instantly, saves to Notion, and reverts with a message if the save fails.
 
 import { applyChanges, signIn, signOut } from "@/app/actions";
+import { moveToSprint } from "@/app/db-actions";
+import { acceptEstimates, runSchedule } from "@/app/schedule-actions";
 import type { MC } from "@/components/ui";
 import { CHILD_LEVEL, LEVELS, LEVEL_LABELS, PRIORITIES, type Level } from "./config";
 import { checkPlan, dayIsOn, endOfDay } from "./days";
@@ -35,7 +37,9 @@ import {
   type Plan,
 } from "./flow";
 import { EDITABLE_STATUSES, MAX_BOARD_CHARS, MAX_PLAN, TASK_ACTIONS, type TaskAction } from "./live";
-import { screenState } from "./liveScreen";
+import { refreshCalendar, screenState } from "./liveScreen";
+import type { DbData } from "./db-types";
+import type { WeekData } from "./scheduler";
 import type { ScreenCommand } from "./screen-types";
 import type { Change, NewTask, Task, TaskPatch } from "./types";
 import type { Worry } from "./worry-types";
@@ -98,6 +102,8 @@ export function describeBoard(mc: MC, a: Aliases): string {
       parent ? `in ${a.of(parent.id)} "${parent.name}"` : t.parentId ? `in "${mc.titleOf(t.parentId)}"` : "",
       t.priority ?? "",
       t.due ? `due ${t.due}` : "",
+      t.estMin ? `~${t.estMin} min` : "",
+      t.sprintId ? (t.sprintId === board.currentSprintId ? "current sprint" : `sprint "${mc.titleOf(t.sprintId)}"`) : "",
       t.status ?? "",
       t.noise ? "pop-up" : "",
       isDelegated(t)
@@ -134,7 +140,7 @@ export function describeBoard(mc: MC, a: Aliases): string {
   const text = [
     `Today is ${new Date(`${today}T12:00:00`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" })} (${today}).`,
     dayIsOn(tasks) ? `The day is running${started}.` : "The day has NOT started: nothing is in Main, Task switch or Today.",
-    "Line format: alias | level | name | department | parent | priority | due | status | notes",
+    "Line format: alias | level | name | department | parent | priority | due | length | sprint | status | notes",
     "",
     `MAIN (working on right now):\n${s.main ? line(s.main) : "(empty)"}`,
     block("TASK SWITCH (next in line)", s.dashboard.filter(inHands)),
@@ -230,6 +236,14 @@ export async function runLiveTool(name: string, args: Args, env: LiveEnv): Promi
         filters: (args.filters as never) ?? undefined,
         clear_filters: args.clear_filters === true,
       });
+    case "get_calendar":
+      return getCalendar(env, args);
+    case "plan_calendar":
+      return planCalendar(env);
+    case "set_lengths":
+      return setLengths(env, args);
+    case "move_to_sprint":
+      return moveSprint(env, args);
     case "stage_plan":
       return env.run({ action: "stage_plan", tasks: Array.isArray(args.order) ? (args.order as string[]) : [] });
     case "plan_day":
@@ -252,6 +266,121 @@ export async function runLiveTool(name: string, args: Args, env: LiveEnv): Promi
       return { ok: false, error: `Unknown tool "${name}".` };
   }
 }
+
+// ---- Calendar ------------------------------------------------------------------------------------
+async function fetchWeek(start?: string): Promise<WeekData> {
+  const res = await fetch(`/api/schedule${start ? `?start=${start}` : ""}`, { cache: "no-store" });
+  const data = (await res.json().catch(() => ({}))) as WeekData & { error?: string };
+  if (!res.ok || data.error) throw new Error(data.error ?? "Couldn't read the calendar.");
+  return data;
+}
+
+async function getCalendar(env: LiveEnv, args: Args) {
+  const today = env.mc().today;
+  const raw = typeof args.day === "string" ? args.day.trim().toLowerCase() : "today";
+  const day = raw === "tomorrow" ? dayAfter(today, 1) : DAY.test(raw) ? raw : today;
+  let week: WeekData;
+  try {
+    week = await fetchWeek(day === today ? undefined : day);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+  if (args.show !== false) await env.run({ action: "show", view: "calendar" });
+  const tz = week.timeZone;
+  const time = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: tz });
+  const dayOf = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: tz });
+  const name = (id: string, fallback?: string) => {
+    const t = env.mc().tasks.find((x) => x.id === id);
+    return t ? `${env.aliases.of(t.id)} "${t.name}"` : `"${fallback ?? "a task"}"`;
+  };
+  const slots = week.slots
+    .filter((s) => dayOf(s.start) === day)
+    .sort((a, b) => a.start.localeCompare(b.start))
+    .map((s) => ({ task: name(s.taskId, s.taskName), from: time(s.start), to: time(s.end), now: s.inProgress || undefined, pinned: s.pinned || undefined }));
+  const blocks = week.blocks.filter((b) => dayOf(b.start) === day).map((b) => ({ label: b.label, from: time(b.start), to: time(b.end) }));
+  const busy = week.busy.filter((b) => dayOf(b.start) === day).map((b) => `${time(b.start)}–${time(b.end)}`);
+  if (slots.length) env.reveal(week.slots.filter((s) => dayOf(s.start) === day).map((s) => s.taskId));
+  return {
+    ok: true,
+    day,
+    time_zone: tz,
+    showing: args.show !== false ? "calendar" : undefined,
+    planned: slots,
+    focus_blocks: blocks,
+    busy_in_google: busy,
+    google_connected: week.google.connected,
+    at_risk: week.atRisk.slice(0, 8).map((r) => ({ task: name(r.taskId, r.task?.name), due: r.deadline.slice(0, 10), late_or_unplaced_min: r.lateMin + r.unplacedMin })),
+    need_a_length: week.noLength.slice(0, 10).map((t) => name(t.id, t.name)),
+    no_room: week.noRoom.slice(0, 8).map((u) => name(u.taskId, u.task?.name)),
+    last_planned: week.lastPlanAt,
+  };
+}
+
+/** Run the calendar planner (writes slots and pushes them to Google). Only on a clear ask. */
+async function planCalendar(env: LiveEnv) {
+  await env.run({ action: "show", view: "calendar" });
+  const res = await runSchedule();
+  refreshCalendar();
+  if (!res.ok) return { ok: false, error: res.error };
+  const s = res.summary;
+  const byId = new Map(env.mc().tasks.map((t) => [t.id, t]));
+  const nm = (id: string) => byId.get(id)?.name ?? "a task";
+  env.note(`Calendar planned${s ? `: ${s.planned} slots` : ""}`);
+  return {
+    ok: true,
+    planned_slots: s?.planned,
+    changed: s ? { created: s.created, updated: s.updated, removed: s.removed } : undefined,
+    at_risk: s?.atRisk.slice(0, 8).map((r) => nm(r.taskId)),
+    unscheduled: s?.unscheduled.slice(0, 10).map((u) => `${nm(u.taskId)} (${u.reason === "no-length" ? "needs a length" : "no room"})`),
+    message: s?.message,
+  };
+}
+
+async function setLengths(env: LiveEnv, args: Args) {
+  const items = (Array.isArray(args.items) ? args.items : []) as Args[];
+  const resolved: { taskId: string; minutes: number; name: string }[] = [];
+  const unknown: string[] = [];
+  for (const it of items.slice(0, 30)) {
+    const t = await find(env, it.task);
+    const minutes = Number(it.minutes);
+    if (!t) unknown.push(String(it.task));
+    else if (Number.isFinite(minutes)) resolved.push({ taskId: t.id, minutes: Math.min(480, Math.max(5, Math.round(minutes))), name: t.name });
+  }
+  if (!resolved.length) return { ok: false, error: "Nothing to set: give tasks and minutes.", ...unknownNote(unknown) };
+  const res = await acceptEstimates(resolved.map(({ taskId, minutes }) => ({ taskId, minutes })));
+  if (!res.ok) return { ok: false, error: res.error };
+  refreshCalendar();
+  env.note(`Lengths set: ${resolved.map((r) => `"${r.name}" ${r.minutes} min`).join(", ")}`);
+  env.reveal(res.saved);
+  return { ok: true, saved: resolved.filter((r) => res.saved.includes(r.taskId)).map((r) => `${r.name}: ${r.minutes} min`), skipped: res.skipped.length ? res.skipped : undefined, calendar_replanned: res.saved.length > 0, ...unknownNote(unknown) };
+}
+
+// ---- Sprints --------------------------------------------------------------------------------------
+async function moveSprint(env: LiveEnv, args: Args) {
+  const { found, unknown } = await findAll(env, args.tasks);
+  if (!found.length) return { ok: false, error: "None of those are on the board.", ...unknownNote(unknown) };
+  const res = await fetch("/api/db", { cache: "no-store" });
+  const db = (await res.json().catch(() => ({}))) as Partial<DbData> & { error?: string };
+  if (!res.ok || db.error) return { ok: false, error: db.error ?? "Couldn't read the sprints." };
+  if (!db.enabled) return { ok: false, error: "Sprints can only be changed once the board runs on Neon (Database view)." };
+  const want = typeof args.sprint === "string" ? args.sprint.trim().toLowerCase() : "";
+  const sprints = db.sprints ?? [];
+  const byStatus = (s: string) => sprints.find((x) => x.status.toLowerCase() === s);
+  const target =
+    want === "none" ? null : (byStatus(want) ?? sprints.find((x) => x.name.toLowerCase() === want) ?? sprints.find((x) => x.name.toLowerCase().includes(want)));
+  if (target === undefined)
+    return { ok: false, error: `No sprint called "${args.sprint}".`, sprints: sprints.filter((x) => x.status !== "Past").map((x) => `${x.name} (${x.status})`) };
+  const r = await moveToSprint(found.map((t) => t.id), target?.id ?? null);
+  if (!r.ok) return { ok: false, error: r.error };
+  env.note(`${target ? `Moved to ${target.name}` : "Taken out of every sprint"}: ${quote(found.map((t) => t.name))}`);
+  return { ok: true, moved: found.map((t) => t.name), sprint: target ? `${target.name} (${target.status})` : "none", ...unknownNote(unknown) };
+}
+
+const dayAfter = (day: string, n: number) => {
+  const d = new Date(`${day}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
 
 // ---- Worry dump ---------------------------------------------------------------------------------
 // The worries from the last log_worries in this browser, for "yes, create them".
