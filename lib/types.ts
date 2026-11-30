@@ -34,6 +34,8 @@ export type Task = {
   objective?: string | null;
   /** The observable outcome that counts as winning: the finish line. Optional. */
   winCondition?: string | null;
+  /** You already know how to do it: no discovery needed, so it can be batched with others like it. */
+  knowHow?: boolean;
   createdAt: string;
   editedAt: string;
 };
@@ -102,6 +104,7 @@ export type TaskPatch = Partial<
     | "expectBy"
     | "objective"
     | "winCondition"
+    | "knowHow"
   >
 >;
 

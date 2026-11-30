@@ -65,6 +65,7 @@ import {
   resumeIdle,
   sections,
   sendToSignal,
+  setKnowHow,
   unblock,
   undelegate,
   workOnNoise,
@@ -77,7 +78,7 @@ import type { Live } from "@/lib/useLive";
 import { IdleMenu } from "./IdleMenu";
 import { addPopup, type Shown } from "./PopupBar";
 import { SplitDialog } from "./SplitDialog";
-import { cx, deptHue, fmtDay, markDone, useLatest, useMC } from "./ui";
+import { KnowHowCheck, cx, deptHue, fmtDay, markDone, useLatest, useMC } from "./ui";
 
 // The phone layout (below 768 px). Same glass, different rules: a slim top bar with the bell,
 // rows instead of cards, every action behind ⋯ (or a swipe), anything secondary in a sheet that
@@ -99,13 +100,14 @@ export function useIsPhone() {
   );
 }
 
-export type PhoneView = "focus" | "plan" | "timeline" | "more" | "days" | "tokens" | "company" | "worries";
-const MORE_VIEWS: PhoneView[] = ["more", "days", "tokens", "company", "worries"];
+export type PhoneView = "focus" | "plan" | "timeline" | "more" | "knowhow" | "days" | "tokens" | "company" | "worries";
+const MORE_VIEWS: PhoneView[] = ["more", "knowhow", "days", "tokens", "company", "worries"];
 const VIEW_TITLES: Record<PhoneView, string> = {
   focus: "Focus",
   plan: "Plan",
   timeline: "Timeline",
   more: "More",
+  knowhow: "Know-how",
   days: "Days",
   tokens: "Tokens",
   company: "Company",
@@ -620,6 +622,7 @@ export function TaskRow({ task, onOpen }: { task: Task; onOpen: (id: string, sta
           <p className="truncate text-[14px] font-medium leading-snug text-ink">{task.name}</p>
           <RowMeta task={task} />
         </button>
+        <KnowHowCheck task={task} className="-mr-1.5" />
         <button onClick={() => onOpen(task.id)} aria-label={`Actions for "${task.name}"`} className="grid size-11 shrink-0 place-items-center text-ink-3">
           <Ellipsis className="size-[18px]" />
         </button>
@@ -746,8 +749,25 @@ export function TaskSheet({ task, onClose, startWith }: { task: Task; onClose: (
       </div>
 
       <div className="mt-4 overflow-hidden rounded-[18px] glass">
+        <button
+          role="switch"
+          aria-checked={!!task.knowHow}
+          onClick={() => apply(setKnowHow(task, !task.knowHow))}
+          className="flex min-h-[52px] w-full items-center gap-3 px-3.5 py-2 text-left active:bg-white/5"
+        >
+          <span className="grid size-5 shrink-0 place-items-center">
+            <Check className="size-[17px] text-known" strokeWidth={2.6} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-semibold">I know how to do this</span>
+            <span className="block text-[11.5px] text-ink-3">No figuring out: batch it with the others</span>
+          </span>
+          <span className={cx("relative h-7 w-[46px] shrink-0 rounded-full transition-colors", task.knowHow ? "bg-known" : "bg-white/14")} aria-hidden>
+            <span className={cx("absolute top-[3px] size-[22px] rounded-full transition-all", task.knowHow ? "left-[21px] bg-black/80" : "left-[3px] bg-ink-2")} />
+          </span>
+        </button>
         {canIdle && (
-          <SheetRow icon={<Bot className="size-[17px] text-primary-hi" />} label="Hand to AI" hint="remind me in…" onClick={() => setHand("idle")} />
+          <SheetRow icon={<Bot className="size-[17px] text-primary-hi" />} label="Hand to AI" hint="remind me in…" onClick={() => setHand("idle")} divided />
         )}
         {hand === "idle" && (
           <Hand task={task} delegated={false} onDone={onClose} onClose={() => setHand(null)} />
@@ -758,7 +778,7 @@ export function TaskSheet({ task, onClose, startWith }: { task: Task; onClose: (
             label="Got the answer"
             hint="no longer delegated"
             onClick={() => run(undelegate(task))}
-            divided={canIdle}
+            divided
           />
         ) : (
           <SheetRow
@@ -766,7 +786,7 @@ export function TaskSheet({ task, onClose, startWith }: { task: Task; onClose: (
             label="Delegate to someone"
             hint="answer by…"
             onClick={() => setHand("delegate")}
-            divided={canIdle}
+            divided
           />
         )}
         {hand === "delegate" && <Hand task={task} delegated onDone={onClose} onClose={() => setHand(null)} />}
@@ -845,7 +865,10 @@ function NowCard({ task, onOpen }: { task: Task | null; onOpen: (id: string, s?:
     <section aria-label="Now: what you should be working on" className={cx("relative overflow-hidden rounded-[24px] p-4 glass-strong", popup && "border-popup/50!")}>
       <div className={cx("pointer-events-none absolute -right-20 -top-20 size-56 rounded-full blur-3xl", popup ? "bg-popup/20" : "bg-primary/30")} aria-hidden />
       <div className="relative">
-        <NowLabel />
+        <div className="-my-2.5 -mr-2.5 flex items-center justify-between">
+          <NowLabel />
+          <KnowHowCheck task={task} />
+        </div>
         {s.detour.length > 0 && (
           <p role="status" className="mt-2 truncate text-xs font-semibold text-noise">
             <Waves className="mr-1 inline size-3.5 align-[-2px]" aria-hidden />
@@ -1355,6 +1378,20 @@ export function MoreView({
           </button>
         )}
       </section>
+
+      <button
+        onClick={() => onView("knowhow")}
+        className="flex min-h-[60px] w-full items-center gap-3 rounded-[20px] px-3.5 py-2.5 text-left glass active:scale-[0.99]"
+      >
+        <span className="grid size-8 shrink-0 place-items-center rounded-[10px] bg-known/18 text-known">
+          <Check className="size-[17px]" strokeWidth={2.6} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <b className="block text-sm font-bold">Know-how</b>
+          <small className="block truncate text-[11.5px] text-ink-3">Today&apos;s tasks: what you know how to do, and what you don&apos;t</small>
+        </span>
+        <ChevronRight className="size-4 shrink-0 text-ink-3" aria-hidden />
+      </button>
 
       <div className="grid grid-cols-2 gap-2.5">
         {tile("days", "Days", "The day log", <CalendarDays className="size-[17px]" />, "bg-primary-hi/18 text-primary-hi")}

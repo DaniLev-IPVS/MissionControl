@@ -25,7 +25,7 @@ import {
 import { askNotificationPermission } from "@/lib/hooks";
 import type { Task } from "@/lib/types";
 import { IdleMenu } from "./IdleMenu";
-import { BoardBadge, DeptChip, DueBadge, IdleTimer, LevelBadge, PriorityPill, cx, markDone, useMC } from "./ui";
+import { BoardBadge, DeptChip, DueBadge, IdleTimer, KnowHowCheck, LevelBadge, PriorityPill, cx, markDone, useMC } from "./ui";
 
 export const LANE_LABELS: Record<Lane, string> = {
   main: "Main",
@@ -153,6 +153,7 @@ export function TaskCard({
       </div>
 
       <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1">
+        <KnowHowCheck task={task} size="sm" className="-ml-1.5 mr-auto" />
         {lane === "noise" || lane === "detour" ? (
           // Noise gets a decision, not a Start button: work on it as noise, or make it signal.
           <>

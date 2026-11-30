@@ -88,6 +88,10 @@ function cleanPatch(p: TaskPatch): TaskPatch {
       c[k] = v || null;
     }
   }
+  if (p.knowHow !== undefined) {
+    if (typeof p.knowHow !== "boolean") throw new Error("Bad know-how");
+    c.knowHow = p.knowHow;
+  }
   if (p.doneAs !== undefined) {
     if (p.doneAs !== null && !oneOf(["Signal", "Noise"], p.doneAs)) throw new Error("Bad done as");
     c.doneAs = p.doneAs;
@@ -192,8 +196,8 @@ async function writeChanges(changes: Change[], creates: NewTask[]) {
     try {
       if (USE_MOCK) mockUpdate(c.id, c.patch);
       else {
-        // Delegation, Objective and Win Condition live in the database, everything else in Notion.
-        const { delegatedAt, expectBy, objective, winCondition, ...rest } = c.patch;
+        // Delegation, Objective, Win Condition and know-how live in the database, everything else in Notion.
+        const { delegatedAt, expectBy, objective, winCondition, knowHow, ...rest } = c.patch;
         if (delegatedAt !== undefined || expectBy !== undefined) {
           try {
             await saveDelegation(c.id, { delegatedAt, expectBy });
@@ -203,12 +207,13 @@ async function writeChanges(changes: Change[], creates: NewTask[]) {
             continue;
           }
         }
-        if (objective !== undefined || winCondition !== undefined) {
+        if (objective !== undefined || winCondition !== undefined || knowHow !== undefined) {
           try {
-            await saveFrame(c.id, { objective, winCondition });
+            await saveFrame(c.id, { objective, winCondition, knowHow });
           } catch (err) {
             console.error("saving an objective failed", c.id, err);
-            errors.push(`Couldn't save the objective: ${err instanceof Error ? err.message : String(err)}`);
+            const what = objective === undefined && winCondition === undefined ? "the know-how check" : "the objective";
+            errors.push(`Couldn't save ${what}: ${err instanceof Error ? err.message : String(err)}`);
             continue;
           }
         }

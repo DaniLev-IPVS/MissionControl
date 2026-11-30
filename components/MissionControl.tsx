@@ -37,6 +37,7 @@ import { PlanView } from "./PlanView";
 import { PopupBar } from "./PopupBar";
 import { SignOutDialog } from "./SignOutDialog";
 import { TimelineView } from "./TimelineView";
+import { KnowHowView } from "./KnowHowView";
 import { TokensView } from "./TokensView";
 import { WorriesView } from "./WorriesView";
 import { MainCard } from "./MainCard";
@@ -47,7 +48,8 @@ import { DeptChip, MCContext, Segmented, cx, deptHue, useMC, type MC } from "./u
 type TypeFilter = "all" | "signal" | "noise";
 type SortKey = "flow" | "priority" | "due" | "level";
 // "more" is the phone's More tab (Days, Tokens, Company, Worries, the day and log out).
-type View = "focus" | "plan" | "timeline" | "days" | "tokens" | "company" | "worries" | "more";
+// "knowhow": today's tasks split by the yellow check, what you know how to do and what you don't.
+type View = "focus" | "plan" | "timeline" | "knowhow" | "days" | "tokens" | "company" | "worries" | "more";
 
 const PRIORITY_RANK: Record<string, number> = { P0: 0, P1: 1, P2: 2 };
 const LEVEL_RANK: Record<string, number> = { project: 0, mission: 1, task: 2 };
@@ -251,7 +253,7 @@ export default function MissionControl() {
     setPlanning(true);
     setView("plan");
   };
-  const listView = view === "focus" || view === "plan" || view === "timeline";
+  const listView = view === "focus" || view === "plan" || view === "timeline" || view === "knowhow";
   const phoneView = (v: View) => {
     setView(v);
     if (v !== "plan") setPlanning(false);
@@ -283,7 +285,7 @@ export default function MissionControl() {
               sync={{ label: syncLabel, dot: syncDot }}
               signal={signalCount}
               noise={noiseCount}
-              searchable={view === "focus" || view === "timeline"}
+              searchable={view === "focus" || view === "timeline" || view === "knowhow"}
               searchOpen={searchOpen}
               onSearch={() => {
                 if (searchOpen) setQuery("");
@@ -297,7 +299,7 @@ export default function MissionControl() {
               }}
               onView={phoneView}
             />
-            {searchOpen && (view === "focus" || view === "timeline") && (
+            {searchOpen && (view === "focus" || view === "timeline" || view === "knowhow") && (
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-ink-3" />
                 <input
@@ -405,6 +407,7 @@ export default function MissionControl() {
               { value: "focus", label: "Focus" },
               { value: "plan", label: "Plan" },
               { value: "timeline", label: "Timeline" },
+              { value: "knowhow", label: "Know-how" },
               { value: "days", label: "Days" },
               { value: "tokens", label: "Tokens" },
               { value: "company", label: "Company" },
@@ -547,6 +550,7 @@ export default function MissionControl() {
         {view === "tokens" && <TokensView />}
         {view === "company" && <CompanyView />}
         {view === "worries" && <WorriesView />}
+        {view === "knowhow" && <KnowHowView visible={visible} />}
         {view === "more" && (
           <MoreView
             dayOn={dayOn}

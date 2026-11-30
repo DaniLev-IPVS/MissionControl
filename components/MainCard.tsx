@@ -9,7 +9,7 @@ import { FrameSummary } from "./FrameFields";
 import { IdleMenu } from "./IdleMenu";
 import { SplitDialog } from "./SplitDialog";
 import { ParentLine, TaskMeta } from "./TaskCard";
-import { cx, markDone, useMC } from "./ui";
+import { KnowHowCheck, cx, markDone, useMC } from "./ui";
 
 export function MainCard({ task, onDropTask }: { task: Task | null; onDropTask: (id: string) => void }) {
   const { tasks, today, apply, openDetails } = useMC();
@@ -81,6 +81,7 @@ export function MainCard({ task, onDropTask }: { task: Task | null; onDropTask: 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Label />
           <div className="flex items-center gap-2">
+            <KnowHowCheck task={task} label />
             {popup && (
               <button
                 onClick={() => apply(backToNoise(tasks, task, today))}

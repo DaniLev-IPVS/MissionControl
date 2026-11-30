@@ -13,6 +13,31 @@ import { createAliases, describeBoard, runLiveTool, type LiveEnv } from "./liveA
 export type LiveLine = { id: number; role: "user" | "assistant" | "action" | "error"; text: string };
 export type LiveState = "off" | "connecting" | "live";
 export type LiveActivity = "listening" | "hearing" | "working" | "speaking";
+export type LiveMic = { id: string; label: string };
+
+/** The microphone picked in the dock, kept for the next session. Empty = the system default. */
+const MIC_KEY = "mc.live.mic";
+const readMic = () => {
+  try {
+    return localStorage.getItem(MIC_KEY) ?? "";
+  } catch {
+    return "";
+  }
+};
+const micConstraints = (id: string, exact = false): MediaTrackConstraints => ({
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+  ...(id ? { deviceId: exact ? { exact: id } : id } : {}),
+});
+/** The browser's own "default"/"communications" entries are covered by our "System default" row. */
+async function listMics(): Promise<LiveMic[]> {
+  if (!navigator.mediaDevices?.enumerateDevices) return [];
+  const all = await navigator.mediaDevices.enumerateDevices();
+  return all
+    .filter((d) => d.kind === "audioinput" && d.deviceId && d.deviceId !== "default" && d.deviceId !== "communications")
+    .map((d, i) => ({ id: d.deviceId, label: d.label || `Microphone ${i + 1}` }));
+}
 
 /** A forgotten open microphone keeps the meter running: end the session after this much silence. */
 const SILENCE_END_MS = 5 * 60_000;
@@ -49,6 +74,10 @@ export function useLive(mc: MC | null, setView: (view: LiveView) => void) {
   const [error, setError] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
   const [startedAt, setStartedAt] = useState<number | null>(null);
+  const [mics, setMics] = useState<LiveMic[]>([]);
+  const [micId, setMicId] = useState(""); // what the user picked ("" = system default)
+  const [activeMic, setActiveMic] = useState(""); // the device actually in use right now
+  useEffect(() => setMicId(readMic()), []);
 
   const conn = useRef<Conn | null>(null);
   const mcRef = useRef(mc);
@@ -117,9 +146,11 @@ export function useLive(mc: MC | null, setView: (view: LiveView) => void) {
     try {
       if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === "undefined")
         throw new Error("This browser can't do live voice.");
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
+      // The picked mic is asked for, not demanded: if it's unplugged the default is used instead.
+      stream = await navigator.mediaDevices.getUserMedia({ audio: micConstraints(readMic()) });
+      setActiveMic(stream.getAudioTracks()[0]?.getSettings().deviceId ?? "");
+      // Device names only show once the microphone is allowed, so list them now.
+      void listMics().then(setMics).catch(() => {});
       pc = new RTCPeerConnection();
       const audio = new Audio();
       audio.autoplay = true;
@@ -249,6 +280,44 @@ export function useLive(mc: MC | null, setView: (view: LiveView) => void) {
     setMuted(!track.enabled);
   }, []);
 
+  /** Switch microphones, mid-session too: the new track replaces the old one on the open call. */
+  const chooseMic = useCallback(async (id: string) => {
+    setMicId(id);
+    try {
+      if (id) localStorage.setItem(MIC_KEY, id);
+      else localStorage.removeItem(MIC_KEY);
+    } catch {}
+    const c = conn.current;
+    if (!c) return;
+    const old = c.stream.getAudioTracks()[0];
+    try {
+      const next = await navigator.mediaDevices.getUserMedia({ audio: micConstraints(id, true) });
+      const track = next.getAudioTracks()[0];
+      if (conn.current !== c || !track) {
+        next.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      track.enabled = old ? old.enabled : true; // stay muted if it was
+      const senders = c.pc.getSenders(); // the call sends one thing: the microphone
+      const sender = senders.find((s) => s.track?.kind === "audio") ?? senders[0];
+      await sender?.replaceTrack(track);
+      c.stream.getTracks().forEach((t) => t.stop());
+      c.stream = next;
+      setActiveMic(track.getSettings().deviceId ?? id);
+    } catch (err) {
+      console.warn("mic switch failed", err);
+      addLine("error", "Couldn't switch to that microphone. Still using the previous one.");
+    }
+  }, [addLine]);
+
+  // Plugging a headset in or out updates the list while a session is open.
+  useEffect(() => {
+    if (state === "off" || !navigator.mediaDevices) return;
+    const refresh = () => void listMics().then(setMics).catch(() => {});
+    navigator.mediaDevices.addEventListener("devicechange", refresh);
+    return () => navigator.mediaDevices.removeEventListener("devicechange", refresh);
+  }, [state]);
+
   // Stop the meter when nobody has said anything for a while.
   useEffect(() => {
     if (state !== "live") return;
@@ -289,6 +358,10 @@ export function useLive(mc: MC | null, setView: (view: LiveView) => void) {
     start,
     stop: () => end(),
     toggleMute,
+    mics,
+    micId,
+    activeMic,
+    chooseMic,
     dismiss: () => {
       setError(null);
       setLines([]);

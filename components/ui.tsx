@@ -1,9 +1,9 @@
 "use client";
 
 import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
-import { Bot, Users, X } from "lucide-react";
+import { Bot, Check, Users, X } from "lucide-react";
 import { LEVEL_LABELS, type Level } from "@/lib/config";
-import { addDays, done, expectAt, expectBy, fmtExpect, localDay, openUnder, type Plan } from "@/lib/flow";
+import { addDays, done, expectAt, expectBy, fmtExpect, localDay, openUnder, setKnowHow, type Plan } from "@/lib/flow";
 import { formatElapsed, useNow } from "@/lib/hooks";
 import type { Board, Task } from "@/lib/types";
 import type { Runner } from "@/lib/useBoard";
@@ -163,6 +163,50 @@ export function IdleTimer({ task, large = false }: { task: Task; large?: boolean
         </>
       )}
     </span>
+  );
+}
+
+// ---- Know-how -----------------------------------------------------------------------------------
+/**
+ * The small yellow check: "I already know how to do this". Known tasks need no discovery, so
+ * they can be done back to back; the Know-how view sorts the day by it. Tap to tick or untick.
+ * `size` is the visible circle; the tap area is larger ("md" is 44px, for phones).
+ */
+export function KnowHowCheck({ task, size = "md", label = false, className }: { task: Task; size?: "sm" | "md"; label?: boolean; className?: string }) {
+  const { apply } = useMC();
+  const on = !!task.knowHow;
+  const pending = task.id.startsWith("tmp-");
+  const circle = (
+    <span
+      className={cx(
+        "grid shrink-0 place-items-center rounded-full transition-colors",
+        size === "sm" ? "size-5" : "size-[22px]",
+        on ? "bg-known text-black shadow-[0_0_14px_-3px_rgb(247_195_60/0.8)]" : "text-known/50 ring-[1.5px] ring-known/40 group-hover/know:text-known group-hover/know:ring-known/80",
+      )}
+    >
+      <Check className={size === "sm" ? "size-3" : "size-3.5"} strokeWidth={3} aria-hidden />
+    </span>
+  );
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        apply(setKnowHow(task, !on));
+      }}
+      disabled={pending}
+      aria-pressed={on}
+      aria-label={label ? undefined : `I know how to do "${task.name}"`}
+      title={on ? "You know how to do this: batch it with the other known tasks. Click to untick." : "Do you already know how to do this? Tick it if it needs no figuring out."}
+      className={cx(
+        "group/know inline-flex shrink-0 items-center justify-center disabled:opacity-40",
+        label ? cx("h-9 gap-2 rounded-full pl-2 pr-3 text-xs font-semibold glass-chip", on ? "text-known" : "text-ink-3 hover:text-ink") : size === "sm" ? "size-8" : "size-11",
+        className,
+      )}
+    >
+      {circle}
+      {label && (on ? "I know how" : "Know how?")}
+    </button>
   );
 }
 

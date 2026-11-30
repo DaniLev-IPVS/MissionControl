@@ -333,6 +333,11 @@ export function takeBack(tasks: Task[], task: Task, today: string, now = new Dat
 }
 
 /** Set, move or clear when the answer is expected. */
+/** Tick or untick "I know how to do this". Changes nothing about lanes or order. */
+export function setKnowHow(task: Task, on: boolean): Plan {
+  return { changes: [{ id: task.id, patch: { knowHow: on } }], creates: [] };
+}
+
 export function expectBy(task: Task, when: string | null): Plan {
   return { changes: [{ id: task.id, patch: { expectBy: when } }], creates: [] };
 }
