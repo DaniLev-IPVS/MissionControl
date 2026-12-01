@@ -665,10 +665,11 @@ export async function getWeek(start: string, tasks: Task[]): Promise<WeekData> {
   // so blocks and suggestions move around it (the calendar picks the new plan up on its next refresh).
   if (google.connected && last?.meetings && last.until && Date.now() - Date.parse(last.at) > 60_000) {
     const nowISO = new Date().toISOString();
+    const since = from > nowISO ? from : nowISO; // only what this week shows, from now on
     const until = to < last.until ? to : last.until;
     const inWindow = (k: string) => {
       const [a, b] = k.split("|");
-      return b > nowISO && a < until;
+      return b > since && a < until;
     };
     const seen = busy.map((b) => `${new Date(b.start).toISOString()}|${new Date(b.end).toISOString()}`).filter(inWindow).sort().join(",");
     const planned = last.meetings.map((k) => k.split("|").map((x) => new Date(x).toISOString()).join("|")).filter(inWindow).sort().join(",");
