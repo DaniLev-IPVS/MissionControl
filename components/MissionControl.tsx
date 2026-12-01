@@ -237,8 +237,11 @@ export default function MissionControl() {
 
   const usedDepts = useMemo(() => {
     if (!board) return [];
+    // Counts come from your own board only; the shared Influity tasks from Notion are left out.
     const count = new Map<string, number>();
-    tasks.forEach((t) => t.departmentIds.forEach((d) => count.set(d, (count.get(d) ?? 0) + 1)));
+    tasks
+      .filter((t) => t.board !== "influity")
+      .forEach((t) => t.departmentIds.forEach((d) => count.set(d, (count.get(d) ?? 0) + 1)));
     return board.departments
       .filter((d) => count.has(d.id))
       .map((d) => ({ ...d, count: count.get(d.id)! }))
