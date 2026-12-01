@@ -542,7 +542,7 @@ function Recommendations({
 
   // Group by the top of each pick's chain: Project › Mission › Task.
   const groups = useMemo(() => {
-    const live = (picks ?? []).filter((p) => byId.has(p.id));
+    const live = (picks ?? []).filter((p) => byId.has(p.id) && byId.get(p.id)!.board !== "influity"); // a list saved before Notion tasks were left out
     const chainOf = (t: Task) => {
       const up: Task[] = [];
       let cur = t.parentId ? byId.get(t.parentId) : undefined;
@@ -569,7 +569,7 @@ function Recommendations({
     return [...map.values()];
   }, [picks, byId, titleOf]);
 
-  const ids = (picks ?? []).map((p) => p.id).filter((id) => byId.has(id));
+  const ids = groups.flatMap((g) => g.items.map((i) => i.task.id));
   const notAdded = ids.filter((id) => !inPlan.has(id));
 
   return (

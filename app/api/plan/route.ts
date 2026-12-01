@@ -74,7 +74,8 @@ export async function POST(request: Request) {
   }
 
   const board = await getBoard();
-  const tasks = board.tasks;
+  // Only your own board: the shared Influity tasks still come from Notion and aren't planned here.
+  const tasks = board.tasks.filter((t) => t.board !== "influity");
   const alias = new Map<string, string>(); // alias -> id
   const aliasOf = new Map<string, string>(); // id -> alias
   tasks.forEach((t, i) => {
@@ -225,7 +226,7 @@ const PRIORITY: Record<string, number> = { P0: 0, P1: 1, P2: 2 };
 
 async function recommend() {
   const board = await getBoard();
-  const tasks = board.tasks.filter((t) => !t.id.startsWith("tmp-"));
+  const tasks = board.tasks.filter((t) => !t.id.startsWith("tmp-") && t.board !== "influity"); // own board only, no Notion tasks
   const aliasOf = new Map(tasks.map((t, i) => [t.id, `t${i + 1}`]));
   const alias = new Map(tasks.map((t, i) => [`t${i + 1}`, t.id]));
   const byId = new Map(tasks.map((t) => [t.id, t]));
