@@ -85,14 +85,14 @@ Name
 - Write in the language the user wrote in.
 
 Level (project > mission > task)
-- task: a concrete action, one sitting.
-- mission: a goal that takes several tasks.
-- project: a large effort made of several missions. Only when the user clearly describes a new big initiative.
+- task: a concrete action of 5 minutes to 4 hours, one sitting. Anything longer is several tasks.
+- mission: an outcome reachable in 1 to 6 days, made of several tasks.
+- project: a broad initiative of a week or more, made of several missions. Only when the user clearly describes a new big initiative.
 
 File
-- Put each item under the existing mission (preferred) or project it clearly belongs to, by alias. A task can sit under a mission or a project; a mission only under a project; a project has no parent.
+- Put each item under the existing item one level up that it clearly belongs to, by alias: a task only under a mission, a mission only under a project; a project has no parent.
 - Create a new mission only when two or more tasks in this pop-up share a goal that has no home on the board, or the user explicitly names a new goal. List it before its tasks and point the tasks at its key. Never wrap a single task in a new mission.
-- If nothing clearly fits, parent is null: an unfiled item is better than one filed in the wrong place.
+- If nothing clearly fits, parent is null (it goes to the Inbox to be sorted): an unfiled item is better than one filed in the wrong place.
 - department: the parent's department when there is a parent; otherwise the department it clearly belongs to, or null.
 - due: only when the text states a deadline ("by Friday", "tomorrow"). Never guess one.
 
@@ -112,8 +112,9 @@ ${homes.map(line).join("\n") || "(none)"}${await companyForPrompt()}`,
       const p = raw.parent?.trim() ?? "";
       const home = alias.get(p);
       const fresh = made.get(p);
-      const homeOk = home?.level && RANK[home.level] > RANK[raw.level];
-      const freshOk = fresh && RANK[fresh.level] > RANK[raw.level];
+      // Exactly one level up: a task under a mission, a mission under a project (lib/boardRules.ts).
+      const homeOk = home?.level && RANK[home.level] === RANK[raw.level] + 1;
+      const freshOk = fresh && RANK[fresh.level] === RANK[raw.level] + 1;
       const parentName = homeOk ? home!.name : freshOk ? fresh!.name : null;
       const parentDepts = homeOk ? home!.departmentIds : freshOk ? fresh!.departmentIds : [];
       const deptId = raw.department ? deptByName.get(raw.department.trim().toLowerCase()) : undefined;
@@ -162,11 +163,12 @@ function keywordFiling(
 ): PopupItem {
   const words = new Set(text.toLowerCase().match(/[a-z]{4,}/g) ?? []);
   const score = (name: string) => (name.toLowerCase().match(/[a-z]{4,}/g) ?? []).filter((w) => words.has(w)).length;
+  // It's filed as a task, and a task only sits under a mission.
   const best = homes
+    .filter((t) => t.level === "mission")
     .map((t) => ({ t, n: score(t.name) }))
     .filter((x) => x.n > 0)
-    // More shared words first; a mission beats its project on a tie.
-    .sort((a, b) => b.n - a.n || Number(b.t.level === "mission") - Number(a.t.level === "mission"))[0]?.t;
+    .sort((a, b) => b.n - a.n)[0]?.t;
   const dept = best ? null : departments.find((d) => score(d.name) > 0);
   const departmentIds = best ? best.departmentIds.slice(0, 1) : dept ? [dept.id] : [];
   return {

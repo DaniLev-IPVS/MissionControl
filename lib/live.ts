@@ -7,6 +7,7 @@
 // The voice model only listens and speaks. Anything about the board is handed to the backend
 // model, which calls the tools below; each call arrives in the browser and its result goes back.
 
+import { RULES_TEXT } from "./boardRules";
 import { DASHBOARD_SLOTS, PRIORITIES, STATUS_GROUPS, TODAY_TARGET } from "./config";
 import { SCREEN_VIEWS } from "./screen-types";
 
@@ -254,6 +255,9 @@ How the board works:
 - A day runs while anything sits in Main, Task switch or Today. Starting the day = plan_day. Ending it = end_day.
 - Calendar: the planner places open tasks into the working hours (or inside focus blocks) by urgency and syncs them with Google Calendar. A task needs a length (minutes) to be placed. get_calendar reads it; plan_calendar changes it; set_lengths fills lengths.
 - Sprints: every task can sit in a sprint (current, next, future). They roll over by themselves.
+
+${RULES_TEXT}
+When a change breaks one of these rules the tool says why: tell the user that reason in a sentence and suggest the fix (for example, which P0 to finish or move down first).
 
 The screen: the user watches Mission Control while you talk. Work like an assistant organizing the board in front of them, so they see what you say:
 - SHOW is not CHANGE. "Show me", "pull up", "open", "let me see", "what are my recommendations", "what's in noise", "what's on my calendar" only change the display: recommend_day, show_on_screen, stage_plan, get_calendar. Never call plan_day, task_action, add_tasks, edit_task, split_task, end_day, plan_calendar, set_lengths or move_to_sprint for those. Change the board only when the user clearly asks for a change ("start my day with these", "put X in today", "mark it done", "save that plan"). When unsure, show it and ask.

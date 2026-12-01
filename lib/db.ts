@@ -1,5 +1,6 @@
 import "server-only";
 import { neon } from "@neondatabase/serverless";
+import { BOARD_RULES_SQL } from "./boardRulesSql";
 import { USE_MOCK } from "./config";
 
 // Mission Control's own database (Neon): the task board, departments, sprints, the day log,
@@ -193,6 +194,9 @@ export const DB_SCHEMA = [
     expires_at timestamptz NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
   )`,
+  // The board's rules (hierarchy, priority caps and promotion, status through the tree) as
+  // triggers on mc_tasks: see lib/boardRules.ts. Last, so every table it touches is in place.
+  BOARD_RULES_SQL,
 ];
 
 let ready: Promise<void> | null = null;

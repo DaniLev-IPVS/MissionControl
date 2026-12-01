@@ -1,6 +1,5 @@
 import "server-only";
 import { STATUS_GROUPS, isBlockedStatus, isDoneStatus } from "./config";
-import { cascadeChanges } from "./cascadeWrites";
 import { mcdbOrThrow } from "./db";
 import { updateTask } from "./neonStore";
 import { reflowSoon } from "./scheduler";
@@ -47,7 +46,8 @@ export async function saveBlockLinks({ ids, dir, others, replace = false }: Bloc
     const s = status.get(id)!;
     if (linked.has(id) && !isDoneStatus(s) && !isBlockedStatus(s) && !isDoing(s)) changes.push({ id, patch: { status: "BLOCKING" } });
   }
-  for (const c of [...changes, ...(await cascadeChanges(changes))]) await updateTask(c.id, c.patch);
+  // The database moves each status through the tree (lib/boardRulesSql.ts).
+  for (const c of changes) await updateTask(c.id, c.patch);
   if (pairs.length || changes.length || replace) reflowSoon();
   return { linked: pairs.length, statuses: changes.length };
 }

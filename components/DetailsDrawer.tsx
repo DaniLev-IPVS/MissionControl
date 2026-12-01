@@ -94,15 +94,19 @@ export function DetailsDrawer({ task, onClose }: { task: Task; onClose: () => vo
               onPick={(v) => v !== task.status && (v === "Done" ? markDone({ tasks, today, apply }, task) : save({ status: v }))}
             />
           </dd>
-          <dt className="text-ink-3">Priority</dt>
-          <dd>
-            <Select
-              value={task.priority ?? ""}
-              onChange={(v) => save({ priority: v || null })}
-              options={["", ...PRIORITIES]}
-              label="Priority"
-            />
-          </dd>
+          {task.level === "task" || !task.level ? (
+            <>
+              <dt className="text-ink-3">Priority</dt>
+              <dd>
+                <Select
+                  value={task.priority ?? ""}
+                  onChange={(v) => save({ priority: v || null })}
+                  options={["", ...PRIORITIES]}
+                  label="Priority"
+                />
+              </dd>
+            </>
+          ) : null}
           <dt className="text-ink-3">Due</dt>
           <dd>
             <input

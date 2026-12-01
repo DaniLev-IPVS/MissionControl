@@ -2,7 +2,7 @@ import "server-only";
 import { getCurrentSprintId } from "./board";
 import { ALL_STATUSES, FOCUS, LEVELS, PRIORITIES, USE_MOCK } from "./config";
 import { NEON_BOARD } from "./db";
-import { cascadeChanges } from "./cascadeWrites";
+import { checkRules, homeFor, newRuleTask } from "./ruleWrites";
 import { saveDelegation } from "./delegation";
 import { saveFrame } from "./frames";
 import { mockCreate, mockUpdate } from "./mock";
@@ -132,8 +132,27 @@ export async function writeChanges(changes: Change[], creates: NewTask[]) {
     return { id: c.id, patch: cleanPatch(c.patch) };
   });
   const cleanCreates = creates.map(cleanNew);
-  // A status change moves through the tree: closing and blocking go down, working goes up.
-  if (NEON_BOARD && !USE_MOCK) cleanChanges.push(...(await cascadeChanges(cleanChanges)));
+  // The board's rules (lib/boardRules.ts): the whole batch is checked before anything is written.
+  // Status through the tree and promotions are done by the database itself as each edit lands.
+  const notes: string[] = [];
+  if (NEON_BOARD && !USE_MOCK) {
+    // Every task needs a mission and every mission a project: a capture with no home goes to the Inbox.
+    for (const t of cleanCreates) if (!t.parentId && t.level !== "project") t.parentId = await homeFor(t.level);
+    notes.push(...(await checkRules([
+      ...cleanCreates.map((t) => ({ create: newRuleTask({ id: t.tempId, name: t.name, level: t.level, parentId: t.parentId ?? null, priority: t.priority, due: t.due }) })),
+      ...cleanChanges
+        .filter((c) => c.patch.status !== undefined || c.patch.priority !== undefined || c.patch.estMin !== undefined || c.patch.due !== undefined)
+        .map((c) => ({
+          id: c.id,
+          patch: {
+            ...(c.patch.status ? { status: c.patch.status } : {}),
+            ...(c.patch.priority !== undefined ? { priority: c.patch.priority } : {}),
+            ...(c.patch.estMin !== undefined ? { estMin: c.patch.estMin } : {}),
+            ...(c.patch.due !== undefined ? { due: c.patch.due } : {}),
+          },
+        })),
+    ])));
+  }
 
   const created: { tempId: string; id: string }[] = [];
   const sprintId = cleanCreates.length ? await getCurrentSprintId() : null;
@@ -187,7 +206,7 @@ export async function writeChanges(changes: Change[], creates: NewTask[]) {
   }
   // Finished, moved or new work reshuffles the calendar (after the response, so saving stays fast).
   if (NEON_BOARD && (created.length || cleanChanges.some((c) => Object.keys(c.patch).length))) reflowSoon();
-  return { created, errors, warnings: [...warnings] };
+  return { created, errors, warnings: [...warnings, ...notes] };
 }
 
 function saveErrorMessage(err: unknown) {

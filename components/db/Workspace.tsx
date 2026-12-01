@@ -589,6 +589,14 @@ function BulkBar({ selected, clear }: { selected: Set<string>; clear: () => void
     db.patchTasks(ids.map((id) => ({ id, patch })));
     if (ids.length > 1) db.flash(`Changed ${ids.length} tasks.`);
   };
+  // Only tasks have a priority: the projects and missions in a mixed selection are left as they are.
+  const applyToTasks = (patch: Parameters<typeof db.patchTasks>[0][number]["patch"]) => {
+    const only = ids.filter((id) => ctx.taskById.get(id)?.level === "task");
+    if (!only.length) return db.flash("Only tasks have a priority: none of these is a task.");
+    db.patchTasks(only.map((id) => ({ id, patch })));
+    if (only.length < ids.length) db.flash(`Changed ${only.length} task${only.length === 1 ? "" : "s"}; projects and missions have no priority.`);
+    else if (only.length > 1) db.flash(`Changed ${only.length} tasks.`);
+  };
   // Lengths go on tasks: a project's or mission's length is the sum of the work under it.
   const leaves = ids.filter((id) => !db.data.tasks.some((t) => t.parentId === id));
   const statusCol = columnOf("tasks", "status")!;
@@ -615,7 +623,7 @@ function BulkBar({ selected, clear }: { selected: Set<string>; clear: () => void
           }}>Add to {o.label}</MenuItem>
         ))}
       </Menu>
-      <Menu label="Priority">{(close) => prioCol.options!(ctx).map((o) => <MenuItem key={o.value} onClick={() => { apply({ priority: o.value }); close(); }}>{o.label}</MenuItem>)}</Menu>
+      <Menu label="Priority">{(close) => prioCol.options!(ctx).map((o) => <MenuItem key={o.value} onClick={() => { applyToTasks({ priority: o.value }); close(); }}>{o.label}</MenuItem>)}</Menu>
       <Menu label="Due">{(close) => <DueForm onApply={(due) => { apply({ due }); close(); }} />}</Menu>
       <Menu label="Length">
         {(close) => leaves.length ? [

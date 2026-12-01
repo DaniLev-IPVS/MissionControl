@@ -1,6 +1,6 @@
 import "server-only";
 import { ALL_STATUSES, LEVELS, PRIORITIES } from "./config";
-import { cascadeChanges } from "./cascadeWrites";
+import { checkRules, homeFor, newRuleTask } from "./ruleWrites";
 import { mcdbOrThrow } from "./db";
 import type { DbNewTask, DbTaskPatch } from "./db-types";
 import { createTask, fetchCurrentSprintId, updateTask } from "./neonStore";
@@ -71,30 +71,6 @@ export function cleanTaskPatch(p: DbTaskPatch): DbTaskPatch {
   return c;
 }
 
-const NEEDS_PARENT: Record<string, string> = { mission: "project", task: "mission" };
-
-/** Levels nest one way only: project > mission > task. A missing parent is allowed (it shows
- *  under "Missions without a project"), a wrong one isn't. */
-export async function checkLevels(items: { id: string | null; level?: string | null; parentId?: string | null }[]) {
-  const sql = await mcdbOrThrow();
-  for (const it of items) {
-    if (it.level === undefined && it.parentId === undefined) continue;
-    let level = it.level ?? null;
-    let parentId = it.parentId ?? null;
-    if (it.id && (it.level === undefined || it.parentId === undefined)) {
-      const [row] = await sql`SELECT level, parent_id FROM mc_tasks WHERE id = ${it.id}`;
-      if (it.level === undefined) level = (row?.level as string) ?? null;
-      if (it.parentId === undefined) parentId = (row?.parent_id as string) ?? null;
-    }
-    if (!parentId || !level) continue;
-    if (level === "project") throw new Error("A project is the top line: it can't sit under another item.");
-    const [parent] = await sql`SELECT name, level FROM mc_tasks WHERE id = ${parentId}`;
-    const want = NEEDS_PARENT[level];
-    if (want && parent && parent.level !== want)
-      throw new Error(`A ${level} goes under a ${want}, and “${parent.name}” is a ${parent.level ?? "item with no level"}.`);
-  }
-}
-
 /** Sprints are a timeline: once one has ended, nothing new goes into it. */
 export async function refuseClosedSprints(sprintIds: (string | null | undefined)[]) {
   const wanted = [...new Set(sprintIds.filter((x): x is string => typeof x === "string" && ID.test(x)))];
@@ -104,8 +80,11 @@ export async function refuseClosedSprints(sprintIds: (string | null | undefined)
   if (closed.length) throw new Error(`${closed[0].name} has ended, so tasks can't be added to it. Put them in the current or a coming sprint.`);
 }
 
-/** Edit tasks. A parent can't become its own descendant. */
-export async function updateTasksChecked(changes: { id: string; patch: DbTaskPatch }[]) {
+const RULE_KEYS = ["name", "status", "priority", "level", "parentId", "estMin", "start", "due"] as const;
+
+/** Edit tasks. A parent can't become its own descendant, and the board's rules hold (lib/boardRules.ts).
+ *  Returns what the rules did on their own (promotions), as short sentences. */
+export async function updateTasksChecked(changes: { id: string; patch: DbTaskPatch }[]): Promise<{ notes: string[] }> {
   {
     if (!Array.isArray(changes) || changes.length > 300) throw new Error("Too many changes at once");
     const clean = changes.map((c) => {
@@ -114,7 +93,6 @@ export async function updateTasksChecked(changes: { id: string; patch: DbTaskPat
     });
     const sql = await mcdbOrThrow();
     await refuseClosedSprints(clean.map((c) => c.patch.sprintId));
-    await checkLevels(clean.map((c) => ({ id: c.id, level: c.patch.level, parentId: c.patch.parentId })));
     for (const c of clean) {
       if (c.patch.parentId) {
         if (c.patch.parentId === c.id) throw new Error("A task can't be its own parent");
@@ -125,9 +103,15 @@ export async function updateTasksChecked(changes: { id: string; patch: DbTaskPat
         if (loop.length) throw new Error("That would put a task under one of its own sub-items");
       }
     }
-    // A status change moves through the tree: closing and blocking go down, working goes up.
-    for (const c of [...clean, ...(await cascadeChanges(clean))]) await updateTask(c.id, c.patch);
+    // Checked as one batch first; the database moves statuses through the tree and promotes as each lands.
+    const notes = await checkRules(
+      clean
+        .map((c) => ({ id: c.id, patch: Object.fromEntries(RULE_KEYS.filter((k) => c.patch[k] !== undefined).map((k) => [k, c.patch[k]])) }))
+        .filter((c) => Object.keys(c.patch).length),
+    );
+    for (const c of clean) await updateTask(c.id, c.patch);
     reflowSoon();
+    return { notes };
   }
 }
 
@@ -136,15 +120,26 @@ export async function createTasksChecked(tasks: DbNewTask[]) {
     if (!Array.isArray(tasks) || tasks.length > 50) throw new Error("Too many new tasks at once");
     const created: { tempId: string; id: string }[] = [];
     await refuseClosedSprints(tasks.map((t) => t.sprintId));
-    await checkLevels(tasks.filter((t) => !t.parentId?.startsWith("tmp-")).map((t) => ({ id: null, level: t.level ?? "task", parentId: t.parentId ?? null })));
-    const current = await fetchCurrentSprintId();
-    for (const t of tasks) {
+    const clean = tasks.map((t) => {
       if (!ID.test(t.tempId)) throw new Error("Bad temp id");
       const p = cleanTaskPatch({
         name: t.name, status: t.status, priority: t.priority, level: t.level, due: t.due, estMin: t.estMin,
         parentId: t.parentId, sprintId: t.sprintId, departmentIds: t.departmentIds,
       });
-      const id = await createTask({ tempId: t.tempId, ...p, name: p.name!, level: p.level ?? "task" }, current);
+      return { tempId: t.tempId, ...p, name: p.name!, level: p.level ?? "task" };
+    });
+    // Every task needs a mission and every mission a project: one with no home goes to the Inbox.
+    for (const t of clean) if (!t.parentId && t.level !== "project") t.parentId = await homeFor(t.level);
+    await checkRules(clean.map((t) => ({
+      create: newRuleTask({ id: t.tempId, name: t.name, level: t.level, parentId: t.parentId ?? null, status: t.status, priority: t.priority, estMin: t.estMin, due: t.due }),
+    })));
+    const current = await fetchCurrentSprintId();
+    // A new item may sit under one made earlier in the same batch: swap its temp id for the real one.
+    const realId = new Map<string, string>();
+    for (const t of clean) {
+      const parentId = t.parentId?.startsWith("tmp-") ? realId.get(t.parentId) ?? null : t.parentId;
+      const id = await createTask({ ...t, parentId }, current);
+      realId.set(t.tempId, id);
       created.push({ tempId: t.tempId, id });
     }
     reflowSoon();

@@ -74,16 +74,20 @@ export async function importFromNotion({ force = false } = {}): Promise<ImportRe
   );
 
   // ---- Tasks (the hidden Mission Control data row is already left out by fetchAllPages)
-  const tasks = taskPages.map((p, i) => {
+  // The board's rules hold for imports too (the database refuses anything else): only tasks keep a
+  // priority, a task's length is 5 to 240 minutes, and parents are written before their children.
+  const tasks = sortParentsFirst(taskPages.map((p, i) => {
     const t = toTask(p, oldNames);
     return {
-      id: t.id, name: t.name, status: t.status ?? "To Start", priority: t.priority, level: t.level, due: t.due,
-      est_min: t.estMin === null ? null : Math.round(t.estMin), parent_id: t.parentId, sprint_id: t.sprintId,
+      id: t.id, name: t.name, status: t.status ?? "To Start", priority: t.level === "project" || t.level === "mission" ? null : t.priority,
+      level: t.level, due: t.due,
+      est_min: t.estMin === null ? null : t.level === "task" ? Math.min(240, Math.max(5, Math.round(t.estMin))) : Math.round(t.estMin),
+      parent_id: t.parentId, sprint_id: t.sprintId,
       focus: t.focus, focus_order: t.focusOrder, noise: t.noise, idle_since: t.idleSince, idle_reminder: t.idleReminder,
       idle_minutes: Math.round(t.idleMinutes), idle_log: t.idleLog, done_at: t.doneAt, done_as: t.doneAs,
       missed_on: t.missedOn, position: i, notion_url: p.url, created_at: t.createdAt, updated_at: t.editedAt,
     };
-  });
+  }));
   // In chunks: one request per few hundred rows keeps each statement small.
   for (let i = 0; i < tasks.length; i += 300) {
     await sql.query(
@@ -158,4 +162,15 @@ export async function importFromNotion({ force = false } = {}): Promise<ImportRe
   const result: ImportResult = { departments: depts.length, sprints: sprints.length, tasks: tasks.length, days: days.length, removed: removed.length };
   await setSetting("lastImport", { at: new Date().toISOString(), counts: result });
   return result;
+}
+
+/** Rows ordered so every parent comes before the items under it (the rules check parents). */
+function sortParentsFirst<T extends { id: string; parent_id: string | null }>(rows: T[]): T[] {
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const depth = (r: T) => {
+    let d = 0;
+    for (let p = r.parent_id, seen = new Set<string>(); p && byId.has(p) && !seen.has(p) && d < 20; p = byId.get(p)!.parent_id) { seen.add(p); d++; }
+    return d;
+  };
+  return rows.map((r) => [depth(r), r] as const).sort((a, b) => a[0] - b[0]).map(([, r]) => r);
 }

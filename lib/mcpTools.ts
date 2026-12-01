@@ -1,6 +1,7 @@
 import "server-only";
 import { getBoard, getHistory, todayInZone } from "./board";
 import { companyForPrompt } from "./company";
+import { RULES_TEXT } from "./boardRules";
 import { isDoneStatus } from "./config";
 import { NEON_BOARD } from "./db";
 import * as flow from "./flow";
@@ -65,11 +66,11 @@ function patchFrom(a: Json) {
 const fields = {
   name: { type: "string" },
   status: { type: "string", enum: STATUSES },
-  priority: { type: ["string", "null"], enum: ["P0", "P1", "P2", null] },
-  level: { type: "string", enum: LEVELS, description: "project > mission > task. A project has no parent, a mission sits under a project, a task under a mission." },
+  priority: { type: ["string", "null"], enum: ["P0", "P1", "P2", null], description: "Tasks only. At most 3 open P0 and 3 open P1 tasks (blocked ones count); P2 has no limit." },
+  level: { type: "string", enum: LEVELS, description: "project > mission > task. A project has no parent, a mission sits under a project (1 to 6 days of work), a task under a mission (5 to 240 minutes)." },
   due: { type: ["string", "null"], description: "YYYY-MM-DD, or null to clear." },
   start: { type: ["string", "null"], description: "When work starts, YYYY-MM-DD. Missions and projects show on the calendar from their start." },
-  est_min: { type: ["number", "null"], description: "Estimated minutes." },
+  est_min: { type: ["number", "null"], description: "Estimated minutes, 5 to 240 for a task (split longer work)." },
   parent: { type: ["string", "null"], description: "Parent id or name (one level up), or null to clear." },
   departments: { type: "array", items: { type: "string" }, description: "Department names or ids (replaces the list)." },
   sprint: { type: ["string", "null"], description: "Sprint name or id. Ended sprints take nothing new." },
@@ -162,7 +163,7 @@ export const TOOLS: Tool[] = [
   {
     name: "create_task",
     title: "Add a task",
-    description: "Add a project, mission or task to Dani's personal board. New items go into the current sprint unless told otherwise. A sub-item takes its parent's departments when none are given.",
+    description: "Add a project, mission or task to Dani's personal board. A task needs a mission as parent and a mission a project (with none given it goes to the Inbox). New items go into the current sprint unless told otherwise. A sub-item takes its parent's departments when none are given.",
     inputSchema: { type: "object", properties: fields, required: ["name"] },
     annotations: { readOnlyHint: false, destructiveHint: false },
     run: async (a) => {
@@ -294,6 +295,7 @@ export const TOOLS: Tool[] = [
 ];
 
 export const SERVER_INSTRUCTIONS = `Mission Control is Dani's Signal/Noise focus board (time zone America/Toronto).
-Levels: project > mission > task. Today's plan has lanes: main (one task now), task_switch (next, up to 3), today (rest, 2 to 6); signal = those lanes, noise = unplanned pop-ups.
+${RULES_TEXT}
+Edits that break a rule are refused with the reason: pass it on. Today's plan has lanes: main (one task now), task_switch (next, up to 3), today (rest, 2 to 6); signal = those lanes, noise = unplanned pop-ups.
 Start with get_board for the day, get_company for priorities (project #1 is the main project; other work is noise unless due or blocking).
 Change tasks with update_task / create_task, and finish or block with task_action (it applies the board's rules). Ask before changing more than 10 tasks, finishing a project or mission, or deleting.${NEON_BOARD ? "" : "\nThe personal board is still on Notion here, so editing tools may refuse."}`;

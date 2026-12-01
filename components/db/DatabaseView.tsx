@@ -11,7 +11,7 @@ import {
   updateDbTasks,
 } from "@/app/db-actions";
 import type { DbData, DbKind, DbNewTask, DbTask, DbTaskPatch, Filter } from "@/lib/db-types";
-import { cascadeStatus } from "@/lib/statusCascade";
+import { simulate, type RulePatch } from "@/lib/boardRules";
 import { isDoneStatus } from "@/lib/config";
 import { BlockPrompt } from "../BlockPrompt";
 import { cx, useLatest } from "../ui";
@@ -61,6 +61,8 @@ export function useDb() {
 const pending = { current: 0 };
 
 const localDay = () => new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+
+const RULE_KEYS = ["name", "status", "priority", "level", "parentId", "estMin", "start", "due"] as const;
 
 export function DatabaseView({
   kind,
@@ -138,19 +140,32 @@ export function DatabaseView({
         const first = turned[0].patch.status;
         setAsk({ ids: turned.filter((c) => c.patch.status === first).map((c) => c.id), dir: first === "BLOCKING" ? "blocking" : "by" });
       }
-      // Optimistic: show the change at once, put it back if the save fails. The server moves
-      // statuses through the tree; the same rules run here so that shows at once too.
+      // Optimistic: show the change at once, put it back if the save fails. The database applies
+      // the board's rules (status through the tree, promotions); the same rules run here so that
+      // shows at once too. When they'd refuse the edit, only the edit shows and the server says why.
       setData((d) => {
         if (!d) return d;
-        const moved = changes.filter((c) => c.patch.status).map((c) => ({ id: c.id, status: c.patch.status! }));
-        const extra = moved.length ? cascadeStatus(d.tasks, moved) : [];
-        const patchOf = new Map<string, DbTaskPatch>(extra.map((e) => [e.id, { status: e.status }]));
-        for (const c of changes) patchOf.set(c.id, { ...patchOf.get(c.id), ...c.patch });
-        return { ...d, tasks: d.tasks.map((t) => (patchOf.has(t.id) ? ({ ...t, ...patchOf.get(t.id) } as DbTask) : t)) };
+        const patchOf = new Map<string, DbTaskPatch>(changes.map((c) => [c.id, c.patch]));
+        const edits = changes
+          .map((c) => ({ id: c.id, patch: Object.fromEntries(RULE_KEYS.filter((k) => c.patch[k] !== undefined).map((k) => [k, c.patch[k]])) as RulePatch }))
+          .filter((e) => Object.keys(e.patch).length);
+        const sim = edits.length ? simulate(d.tasks, edits) : null;
+        const ruled = new Map(sim?.ok ? sim.tasks.map((t) => [t.id, t]) : []);
+        return {
+          ...d,
+          tasks: d.tasks.map((t) => {
+            const own = patchOf.get(t.id);
+            const r = ruled.get(t.id);
+            if (!own && !r) return t;
+            return { ...t, ...own, ...(r ? { status: r.status, priority: r.priority } : {}) } as DbTask;
+          }),
+        };
       });
-      return (await act(updateDbTasks(changes))) !== null;
+      const r = await act(updateDbTasks(changes));
+      if (r && typeof r === "object" && "notes" in r && r.notes.length) flash(r.notes.join(" "));
+      return r !== null;
     },
-    [act, latest],
+    [act, latest, flash],
   );
 
   const createTasks = useCallback(async (tasks: DbNewTask[]) => act(createDbTasks(tasks)), [act]);

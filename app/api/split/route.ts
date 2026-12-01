@@ -57,6 +57,7 @@ How to split
 - If the description is empty, split it the most natural way into 2 to 5 parts.
 - Together the parts cover the original item and don't overlap. Don't add work the item or the description doesn't call for.
 - Put them in the order they should be done.
+- ${CHILD_LEVEL[level] === "task" ? "Each task is 5 minutes to 4 hours of work: anything longer is split further." : "Each mission is an outcome reachable in 1 to 6 days."}
 - At most ${MAX_PARTS} parts.${leaf ? "\n- This is a task: return at least 2 parts. The first part is what to do first; the task is renamed to it and the others follow as tasks next in line." : `\n- This is a ${level}: the parts become its ${LEVEL_LABELS[CHILD_LEVEL[level]].toLowerCase()}s. Don't repeat one it already has.`}
 
 Names

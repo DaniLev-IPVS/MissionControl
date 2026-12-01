@@ -67,7 +67,7 @@ export function QuickAdd({ onClose, startListening = false }: { onClose: () => v
         level,
         departmentIds: dept ? [dept] : parentId ? (tasks.find((t) => t.id === parentId)?.departmentIds ?? []) : [],
         parentId: parentId || null,
-        priority: priority || null,
+        priority: level === "task" ? priority || null : null,
         due: due || null,
       });
       plan.creates.push(...p.creates);
@@ -161,14 +161,16 @@ export function QuickAdd({ onClose, startListening = false }: { onClose: () => v
               </select>
             </Field>
           )}
-          <Field label="Priority">
-            <select value={priority} onChange={(e) => setPriority(e.target.value)} className={inputCls}>
-              <option value="">None</option>
-              {PRIORITIES.map((p) => (
-                <option key={p}>{p}</option>
-              ))}
-            </select>
-          </Field>
+          {level === "task" && (
+            <Field label="Priority">
+              <select value={priority} onChange={(e) => setPriority(e.target.value)} className={inputCls}>
+                <option value="">None</option>
+                {PRIORITIES.map((p) => (
+                  <option key={p}>{p}</option>
+                ))}
+              </select>
+            </Field>
+          )}
           <Field label="Due">
             <input type="date" value={due} onChange={(e) => setDue(e.target.value)} className={inputCls} />
           </Field>

@@ -9,7 +9,8 @@
     "lint": "eslint",
     "company:sync": "node scripts/company-sync.mjs",
     "screen": "node scripts/screen.mjs",
-    "board": "node scripts/board.mjs"
+    "board": "node scripts/board.mjs",
+    "test": "node --test tests/"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",
@@ -24,6 +25,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
     "@types/react": "^19",

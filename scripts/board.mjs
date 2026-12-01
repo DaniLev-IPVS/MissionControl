@@ -15,6 +15,10 @@
 //   npm run board -- blocks '{"plan":{"perDay":4,"hours":2},"apply":{"days":7}}'   change / recommend / apply
 //
 // Items go by id, exact name or a unique part of a name. Needs MC_SCREEN_TOKEN (.env.local).
+//
+// The board's rules hold here too (the database enforces them; see lib/boardRules.ts): a task
+// sits under a mission and a mission under a project; only tasks have a priority; at most 3 open
+// P0 and 3 open P1 tasks; finishing a P0/P1 moves the next unblocked task up on its own.
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

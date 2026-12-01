@@ -506,6 +506,7 @@ export function BoardLayout({ kind, rows, by }: { kind: DbKind; rows: AnyRow[]; 
     if (kind === "tasks") {
       const t = ctx.taskById.get(id);
       if (!t) return;
+      if (col.key === "priority" && t.level !== "task") return db.flash("Only tasks have a priority.");
       if (col.key === "sprint" && target && isClosedSprint(ctx.sprintById.get(target) ?? ({ status: "Future" } as DbSprint))) return db.flash("That sprint has ended; tasks can't be added to it.");
       const patch =
         col.key === "status" ? (target ? { status: target } : null)

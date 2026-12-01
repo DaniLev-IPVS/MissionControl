@@ -130,7 +130,7 @@ Match
 
 Recommend (only when nothing matches)
 - task.name: a short first action that tackles the worry, starting with a verb. Not "worry about X": the thing to do about it.
-- task.parent: the open mission or project it clearly belongs under, by alias, or null. task.department: its department, or the parent's.
+- task.parent: the open mission it clearly belongs under, by alias, or null (a task only sits under a mission; with none it goes to the Inbox). task.department: its department, or the parent's.
 - task.due: a realistic recommended deadline. Use a date the user mentioned; otherwise judge it by how soon the worry could bite: days for something urgent or blocking, a week or two for important, a month for a slow-burning concern. Never before today.
 - task.priority: P0 only for something that could hurt badly and soon, P1 for important, P2 otherwise, or null.
 - why (without a match): a few words on why that deadline.
@@ -203,7 +203,7 @@ function suggestion(
   deptName: Map<string, string>,
 ): WorrySuggestion {
   const parent = t?.parent ? alias.get(t.parent.trim()) : undefined;
-  const parentOk = parent && (parent.level === "mission" || parent.level === "project");
+  const parentOk = parent && parent.level === "mission"; // a task only sits under a mission
   const deptId = t?.department ? deptByName.get(t.department.trim().toLowerCase()) : undefined;
   const departmentIds = deptId ? [deptId] : parentOk ? parent!.departmentIds.slice(0, 1) : [];
   const due = t?.due && /^\d{4}-\d{2}-\d{2}$/.test(t.due) ? (t.due < today ? today : t.due) : null;

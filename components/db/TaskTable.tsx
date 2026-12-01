@@ -409,6 +409,8 @@ function Row({
         );
       }
       case "priority":
+        // Only tasks have a priority (lib/boardRules.ts).
+        if (task.level !== "task") return <span className="px-2 text-ink-3/60" title="Only tasks have a priority">–</span>;
         return (
           <PickerCell label="Priority" display={task.priority ? <PriorityPill p={task.priority} /> : <span className="text-ink-3/60">–</span>}
             selected={task.priority ? [task.priority] : []} options={PRIORITIES.map((p) => ({ value: p, label: p }))} onChange={(v) => save({ priority: v[0] ?? null })} />
