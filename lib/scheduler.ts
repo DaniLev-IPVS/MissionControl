@@ -296,6 +296,9 @@ export type LastPlan = {
   unscheduled: Unscheduled[];
   overflowByBlock: Record<string, BlockReport>;
   planned: number;
+  /** The meetings this plan went around ("start|end"), up to `until`: a change means it's time to re-plan. */
+  meetings?: string[];
+  until?: string;
 };
 
 export type ScheduleSummary = {
@@ -409,6 +412,8 @@ export async function runSchedule(opts: RunOptions = {}): Promise<ScheduleSummar
       warnings.push(`Couldn't fit the planned blocks around meetings: ${err instanceof Error ? err.message : String(err)}`);
     }
 
+    const meetingKeys = busy.map((b) => `${b.start}|${b.end}`);
+
     const kept: KeptSlot[] = [];
     const replaceable: typeof slots = [];
     const dropIds: string[] = [];
@@ -486,6 +491,8 @@ export async function runSchedule(opts: RunOptions = {}): Promise<ScheduleSummar
       unscheduled: result.unscheduled,
       overflowByBlock: result.overflowByBlock,
       planned: result.slots.length,
+      meetings: connected ? meetingKeys : undefined,
+      until: horizonEnd,
     };
     await setSetting("scheduler_last", last);
 
@@ -652,6 +659,20 @@ export async function getWeek(start: string, tasks: Task[]): Promise<WeekData> {
         warnings.push(`Couldn't read busy times from Google: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
+  }
+
+  // A meeting was added, moved or cancelled in Google since the last plan: re-plan in the background
+  // so blocks and suggestions move around it (the calendar picks the new plan up on its next refresh).
+  if (google.connected && last?.meetings && last.until && Date.now() - Date.parse(last.at) > 60_000) {
+    const nowISO = new Date().toISOString();
+    const until = to < last.until ? to : last.until;
+    const inWindow = (k: string) => {
+      const [a, b] = k.split("|");
+      return b > nowISO && a < until;
+    };
+    const seen = busy.map((b) => `${new Date(b.start).toISOString()}|${new Date(b.end).toISOString()}`).filter(inWindow).sort().join(",");
+    const planned = last.meetings.map((k) => k.split("|").map((x) => new Date(x).toISOString()).join("|")).filter(inWindow).sort().join(",");
+    if (from < until && seen !== planned) after(() => runSchedule({ push: "now" }).then(() => undefined).catch((err) => console.error("re-plan after a meeting change failed", err)));
   }
 
   let spans: Span[] = [];
