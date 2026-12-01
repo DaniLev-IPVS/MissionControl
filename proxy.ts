@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { AUTH_COOKIE, authRequired, isValidSession, safeEqual } from "@/lib/auth";
 
 // Paths a script may reach with the token: the screen, and the task database.
-const SCRIPT_PATHS = ["/api/screen", "/api/tasks"];
+const SCRIPT_PATHS = ["/api/screen", "/api/tasks", "/api/blocks"];
 
 export async function proxy(request: NextRequest) {
   if (!authRequired()) return NextResponse.next();

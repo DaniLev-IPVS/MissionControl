@@ -188,8 +188,8 @@ export async function pullGoogleChanges(sql: Sql) {
           ]);
           out.blocksRemoved++;
         } else if (ev.start && ev.end && (!sameMinute(ev.start, block.start) || !sameMinute(ev.end, block.end))) {
-          await sql`UPDATE mc_blocks SET start_at = ${ev.start}, end_at = ${ev.end}, google_dirty = false, updated_at = now()
-            WHERE id = ${block.id}`;
+          await sql`UPDATE mc_blocks SET start_at = ${ev.start}, end_at = ${ev.end}, plan_start = NULL, plan_end = NULL,
+            google_dirty = false, updated_at = now() WHERE id = ${block.id}`;
           out.blocksMoved++;
         }
       }
@@ -382,7 +382,7 @@ export async function runSchedule(opts: RunOptions = {}): Promise<ScheduleSummar
       sql.query(`SELECT ${SLOT_COLS} FROM mc_slots WHERE end_at > now() ORDER BY start_at`),
     ]);
     warnings.push(...taskWarnings);
-    const blocks = blockRows.map(toBlock);
+    let blocks = blockRows.map(toBlock);
     const slots = slotRows.map(toSlot);
     const byId = new Map(tasks.map((t) => [t.id, t]));
     // A board that only partly loaded can't tell "finished" from "didn't load": keep those slots.
@@ -399,6 +399,14 @@ export async function runSchedule(opts: RunOptions = {}): Promise<ScheduleSummar
           warnings,
         });
       }
+    }
+
+    // Plan blocks give way to meetings: each keeps the free part of its window.
+    try {
+      const { fitPlanBlocks } = await import("./blockPlan");
+      if (await fitPlanBlocks(busy, horizonEnd)) blocks = (await sql.query(`SELECT ${SLOT_COLS} FROM mc_blocks WHERE end_at > now() ORDER BY start_at`)).map(toBlock);
+    } catch (err) {
+      warnings.push(`Couldn't fit the planned blocks around meetings: ${err instanceof Error ? err.message : String(err)}`);
     }
 
     const kept: KeptSlot[] = [];

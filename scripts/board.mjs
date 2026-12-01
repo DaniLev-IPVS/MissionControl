@@ -11,6 +11,8 @@
 //   npm run board -- delete "Name"
 //   npm run board -- estimate                              AI guesses a length for every open task without one
 //   npm run board -- '{"update":[{"task":"Name","patch":{"status":"Done"}}]}'   any request as JSON
+//   npm run board -- blocks                                the block plan and blocks held
+//   npm run board -- blocks '{"plan":{"perDay":4,"hours":2},"apply":{"days":7}}'   change / recommend / apply
 //
 // Items go by id, exact name or a unique part of a name. Needs MC_SCREEN_TOKEN (.env.local).
 
@@ -25,14 +27,16 @@ const token = env.MC_SCREEN_TOKEN;
 
 const args = process.argv.slice(2);
 if (!args.length || args[0] === "--help") {
-  console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 16).join("\n").replace(/^\/\/ ?/gm, ""));
+  console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 18).join("\n").replace(/^\/\/ ?/gm, ""));
   process.exit(0);
 }
 if (!token) fail("MC_SCREEN_TOKEN isn't set. Put it in .env.local (same value as on Vercel).");
 const headers = { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
 
 const [cmd, ...rest] = args;
-if (cmd === "list") {
+if (cmd === "blocks") {
+  print(rest[0] ? await call(`${base}/api/blocks`, { method: "POST", headers, body: rest[0] }) : await call(`${base}/api/blocks`, { headers }));
+} else if (cmd === "list") {
   const q = flagValue(rest, "--q");
   const url = new URL(`${base}/api/tasks`);
   if (q) url.searchParams.set("q", q);

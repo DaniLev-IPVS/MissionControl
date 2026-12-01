@@ -97,7 +97,10 @@ export async function updateBlock(id: string, input: BlockInput): Promise<Action
     if (typeof id !== "string" || !ID.test(id)) throw new Error("Bad id");
     const b = await cleanBlock(input);
     const sql = await mcdbOrThrow();
-    const rows = await sql`UPDATE mc_blocks SET label = ${b.label}, start_at = ${b.start}, end_at = ${b.end},
+    const rows = await sql`UPDATE mc_blocks SET label = ${b.label},
+      plan_start = CASE WHEN start_at = ${b.start}::timestamptz AND end_at = ${b.end}::timestamptz THEN plan_start END,
+      plan_end = CASE WHEN start_at = ${b.start}::timestamptz AND end_at = ${b.end}::timestamptz THEN plan_end END,
+      start_at = ${b.start}, end_at = ${b.end},
       department_ids = ${b.departmentIds}, task_ids = ${b.taskIds}, know_how_only = ${b.knowHowOnly}, kind = ${b.kind},
       google_dirty = true, updated_at = now() WHERE id = ${id} RETURNING id`;
     if (!rows.length) throw new Error("That block no longer exists.");

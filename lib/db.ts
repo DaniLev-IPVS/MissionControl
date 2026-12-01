@@ -156,6 +156,10 @@ export const DB_SCHEMA = [
   // Block kinds (area, priority, unknown, known, free), and which block plan made a block.
   `ALTER TABLE mc_blocks ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'area'`,
   `ALTER TABLE mc_blocks ADD COLUMN IF NOT EXISTS plan_key text`,
+  // Where a plan block would sit with no meetings; it is cut around meetings inside that window.
+  // Cleared when you move the block yourself (then it stays where you put it).
+  `ALTER TABLE mc_blocks ADD COLUMN IF NOT EXISTS plan_start timestamptz`,
+  `ALTER TABLE mc_blocks ADD COLUMN IF NOT EXISTS plan_end timestamptz`,
   // Google events whose slot or block is gone here, waiting to be deleted in Google.
   `CREATE TABLE IF NOT EXISTS mc_google_trash (
     event_id text PRIMARY KEY,

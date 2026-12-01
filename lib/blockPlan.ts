@@ -119,13 +119,85 @@ export async function applyBlockPlan(opts: { days?: number; replace?: boolean } 
       const key = `${prefix}${n}`;
       const exists = await sql`SELECT 1 FROM mc_blocks WHERE plan_key = ${key} LIMIT 1`;
       if (exists.length) continue; // the block already running stays as it is
-      await sql`INSERT INTO mc_blocks (id, label, start_at, end_at, department_ids, task_ids, know_how_only, kind, plan_key, google_dirty)
-        VALUES (${crypto.randomUUID()}, ${labelFor(t, depts, names)}, ${new Date(start).toISOString()}, ${new Date(end).toISOString()},
-          ${t.departmentIds}, ${t.kind === "area" ? t.projectIds : []}, ${t.kind === "known"}, ${t.kind}, ${key}, true)`;
+      const [s0, e0] = [new Date(start).toISOString(), new Date(end).toISOString()];
+      await sql`INSERT INTO mc_blocks (id, label, start_at, end_at, department_ids, task_ids, know_how_only, kind, plan_key, plan_start, plan_end, google_dirty)
+        VALUES (${crypto.randomUUID()}, ${labelFor(t, depts, names)}, ${s0}, ${e0},
+          ${t.departmentIds}, ${t.kind === "area" ? t.projectIds : []}, ${t.kind === "known"}, ${t.kind}, ${key}, ${s0}, ${e0}, true)`;
       made++;
     }
   }
   return made;
+}
+
+const MIN_PIECE = 15 * 60_000;
+
+/**
+ * Cut plan blocks around meetings. Each plan block keeps only the free part of its window, so a
+ * 1-hour meeting takes an hour off the block it lands in (a meeting in the middle leaves a piece
+ * before and a piece after; pieces under 15 minutes are dropped). When the meeting goes away the
+ * block grows back. Blocks you moved yourself, and blocks already running, stay as they are.
+ * Returns how many blocks changed.
+ */
+export async function fitPlanBlocks(busy: { start: string; end: string }[], until: string): Promise<number> {
+  const sql = await mcdbOrThrow();
+  const rows = await sql`SELECT id, plan_key, plan_start, plan_end, start_at, end_at, google_event_id, label, kind,
+      department_ids, task_ids, know_how_only FROM mc_blocks
+    WHERE plan_start IS NOT NULL AND plan_key IS NOT NULL AND plan_start > now() AND plan_start < ${until} ORDER BY start_at`;
+  if (!rows.length) return 0;
+  const iv = busy
+    .map((b) => [Date.parse(b.start), Date.parse(b.end)] as const)
+    .filter(([a, b]) => b > a)
+    .sort((a, b) => a[0] - b[0]);
+  const freeParts = (s: number, e: number) => {
+    const out: [number, number][] = [];
+    let cur = s;
+    for (const [bs, be] of iv) {
+      if (be <= cur) continue;
+      if (bs >= e) break;
+      if (bs > cur) out.push([cur, Math.min(bs, e)]);
+      cur = Math.max(cur, be);
+      if (cur >= e) break;
+    }
+    if (cur < e) out.push([cur, e]);
+    return out.filter(([a, b]) => b - a >= MIN_PIECE);
+  };
+  const groups = new Map<string, typeof rows>();
+  for (const r of rows) {
+    const base = String(r.plan_key).split("~")[0];
+    (groups.get(base) ?? groups.set(base, []).get(base)!).push(r);
+  }
+  const iso = (x: number) => new Date(x).toISOString();
+  let changed = 0;
+  for (const [base, have] of groups) {
+    const ws = Date.parse(String(have[0].plan_start));
+    const we = Date.parse(String(have[0].plan_end));
+    const want = freeParts(ws, we);
+    const same =
+      want.length === have.length &&
+      want.every(([a, b], i) => Math.abs(Date.parse(String(have[i].start_at)) - a) < 60_000 && Math.abs(Date.parse(String(have[i].end_at)) - b) < 60_000);
+    if (same) continue;
+    changed++;
+    const first = have[0];
+    for (const [i, [a, b]] of want.entries()) {
+      const key = i ? `${base}~${i}` : base;
+      const row = have[i];
+      if (row)
+        await sql`UPDATE mc_blocks SET start_at = ${iso(a)}, end_at = ${iso(b)}, plan_key = ${key}, google_dirty = true, updated_at = now()
+          WHERE id = ${String(row.id)}`;
+      else
+        await sql`INSERT INTO mc_blocks (id, label, start_at, end_at, department_ids, task_ids, know_how_only, kind, plan_key, plan_start, plan_end, google_dirty)
+          VALUES (${crypto.randomUUID()}, ${String(first.label)}, ${iso(a)}, ${iso(b)}, ${first.department_ids as string[]}, ${first.task_ids as string[]},
+            ${!!first.know_how_only}, ${String(first.kind)}, ${key}, ${iso(ws)}, ${iso(we)}, true)`;
+    }
+    for (const row of have.slice(want.length)) {
+      await sql.transaction([
+        sql`INSERT INTO mc_google_trash (event_id) SELECT google_event_id FROM mc_blocks WHERE id = ${String(row.id)} AND google_event_id IS NOT NULL ON CONFLICT DO NOTHING`,
+        sql`UPDATE mc_slots SET block_id = NULL WHERE block_id = ${String(row.id)}`,
+        sql`DELETE FROM mc_blocks WHERE id = ${String(row.id)}`,
+      ]);
+    }
+  }
+  return changed;
 }
 
 /** Blocks held (finished) and planned today, this week (from Monday) and this month. */
