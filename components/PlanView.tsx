@@ -6,9 +6,6 @@ import {
   ArrowDown,
   ArrowUp,
   Bot,
-  ChevronRight,
-  ChevronsDownUp,
-  ChevronsUpDown,
   Mic,
   MicOff,
   Search,
@@ -18,11 +15,11 @@ import {
   X,
 } from "lucide-react";
 import { signIn } from "@/app/actions";
-import { DASHBOARD_SLOTS, LEVEL_LABELS, TODAY_TARGET, isDoneStatus } from "@/lib/config";
+import { DASHBOARD_SLOTS, LEVEL_LABELS, STATUS_GROUPS, TODAY_TARGET, isDoneStatus } from "@/lib/config";
 import { commitPlan, currentOrder, draftTask, isBlocked, markBlocked, slotFor, unblock } from "@/lib/flow";
 import { checkPlan } from "@/lib/days";
 import { useDictation } from "@/lib/hooks";
-import type { NewTask, Task, TreeTask } from "@/lib/types";
+import type { NewTask, Task } from "@/lib/types";
 import { lengthOf } from "@/lib/length";
 import { LengthCell } from "./db/cells";
 import { Haiku } from "./Haiku";
@@ -31,7 +28,6 @@ import { BoardBadge, DeptChip, DueBadge, LevelBadge, PriorityPill, cx, deptHue, 
 
 const MAX_PLAN = 1 + DASHBOARD_SLOTS + TODAY_TARGET.max;
 const PRIORITY_RANK: Record<string, number> = { P0: 0, P1: 1, P2: 2 };
-const LEVEL_RANK: Record<string, number> = { project: 0, mission: 1, task: 2 };
 const SLOT_LABEL = { main: "Main", dashboard: "Task switch", today: "Today" } as const;
 const SLOT_STYLE = {
   main: "bg-primary text-white",
@@ -47,18 +43,16 @@ export function PlanView({
   planning,
   onDone,
   visible = () => true,
-  showDone = false,
 }: {
   planning: boolean;
   onDone: () => void;
   visible?: Visible;
   showDone?: boolean;
 }) {
-  const { tasks, today, board, apply, deptName, openDetails } = useMC();
+  const { tasks, today, board, apply, deptName, titleOf, openDetails } = useMC();
   const [draft, setDraft] = useState<string[]>(() => currentOrder(tasks, today));
   const [drafts, setDrafts] = useState<NewTask[]>([]); // new tasks proposed by the AI
   const [undo, setUndo] = useState<string[] | null>(null);
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -68,6 +62,7 @@ export function PlanView({
     return m;
   }, [tasks, drafts]);
   const inPlan = useMemo(() => new Map(draft.map((id, i) => [id, i])), [draft]);
+  const tasksById = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
 
   // GPT Live sees the draft as it is on screen, and can put one there (not saved until asked).
   useEffect(() => publishDraft(draft), [draft]);
@@ -87,53 +82,69 @@ export function PlanView({
     });
   }, [staged, byId]);
 
-  // ---- Tree: Department > Project > Mission > Task --------------------------------------
-  // Finished tasks only come in when "Hide done" is off (read-only rows).
-  const [finished, setFinished] = useState<Task[]>([]);
-  useEffect(() => {
-    if (!showDone) return;
-    let alive = true;
-    fetch("/api/tree", { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d: { tasks?: TreeTask[] }) => alive && setFinished((d.tasks ?? []).filter((t) => isDoneStatus(t.status)).map(fromTree)))
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [showDone]);
-  const treeTasks = useMemo(() => {
-    if (!showDone) return tasks;
-    const open = new Set(tasks.map((t) => t.id));
-    return [...tasks, ...finished.filter((t) => !open.has(t.id))];
-  }, [tasks, finished, showDone]);
-
-  const tree = useMemo(() => {
-    const tasks = treeTasks;
-    const children = new Map<string, Task[]>();
-    const ids = new Set(tasks.map((t) => t.id));
-    for (const t of tasks) if (t.parentId && ids.has(t.parentId)) children.set(t.parentId, [...(children.get(t.parentId) ?? []), t]);
-    const sort = (list: Task[]) =>
-      [...list].sort(
-        (a, b) =>
-          (LEVEL_RANK[a.level ?? "task"] ?? 3) - (LEVEL_RANK[b.level ?? "task"] ?? 3) ||
-          (PRIORITY_RANK[a.priority ?? ""] ?? 9) - (PRIORITY_RANK[b.priority ?? ""] ?? 9) ||
-          a.name.localeCompare(b.name),
-      );
-    const groups = new Map<string, Task[]>();
-    for (const t of tasks) {
-      if (t.parentId && ids.has(t.parentId)) continue;
-      const key = t.departmentIds[0] ?? "";
-      groups.set(key, [...(groups.get(key) ?? []), t]);
+  // ---- Open tasks: To do / Working on it / Blocked / Blocking ----------------------------
+  // Only tasks from your own board (no Influity tasks from Notion, nothing finished). Projects and
+  // missions aren't rows here: they only say where a task sits.
+  const [bucket, setBucket] = useState<BucketKey>("todo");
+  const mine = useMemo(
+    () => tasks.filter((t) => t.board !== "influity" && (t.level ?? "task") === "task" && !isDoneStatus(t.status) && !t.id.startsWith("tmp-")),
+    [tasks],
+  );
+  // When the screen points at a task in another box, switch to that box so it can be lit up.
+  const spot = useLiveScreen((st) => st.spot);
+  const [spotSeen, setSpotSeen] = useState(spot?.seq ?? 0);
+  if (spot && spot.seq !== spotSeen) {
+    setSpotSeen(spot.seq);
+    const t = spot.ids.map((id) => mine.find((m) => m.id === id)).find(Boolean);
+    if (t) setBucket(bucketOf(t.status));
+  }
+  const shown = (t: Task) => visible(t) && (!query || t.name.toLowerCase().includes(query.toLowerCase()));
+  const counts = useMemo(() => {
+    const c = Object.fromEntries(BUCKETS.map((b) => [b.key, { n: 0, min: 0 }])) as Record<BucketKey, { n: number; min: number }>;
+    for (const t of mine) if (shown(t)) {
+      const k = bucketOf(t.status);
+      c[k].n++;
+      c[k].min += lengthOf(t.estMin);
     }
-    const depts = [...groups.entries()]
-      .map(([id, roots]) => ({ id, name: id ? deptName(id) : "No department", roots: sort(roots) }))
+    return c;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mine, query, visible]);
+  const groups = useMemo(() => {
+    const chain = (t: Task) => {
+      const up: { id: string; name: string; level: string | null; departmentIds: string[] }[] = [];
+      let id = t.parentId;
+      for (let i = 0; id && i < 4; i++) {
+        const p = tasksById.get(id);
+        up.unshift(p ? p : { id, name: titleOf(id), level: null, departmentIds: [] });
+        id = p?.parentId ?? null;
+      }
+      return up;
+    };
+    const depts = new Map<string, Map<string, { path: string; parentId: string | null; items: Task[] }>>();
+    for (const t of mine) {
+      if (bucketOf(t.status) !== bucket || !shown(t)) continue;
+      const up = chain(t);
+      const dept = t.departmentIds[0] ?? [...up].reverse().find((p) => p.departmentIds[0])?.departmentIds[0] ?? "";
+      const path = up.map((p) => p.name).join(" › ");
+      const d = depts.get(dept) ?? depts.set(dept, new Map()).get(dept)!;
+      const g = d.get(path) ?? d.set(path, { path, parentId: t.parentId, items: [] }).get(path)!;
+      g.items.push(t);
+    }
+    const byTask = (a: Task, b: Task) =>
+      (PRIORITY_RANK[a.priority ?? ""] ?? 9) - (PRIORITY_RANK[b.priority ?? ""] ?? 9) ||
+      (a.due ?? "9999").localeCompare(b.due ?? "9999") ||
+      a.name.localeCompare(b.name);
+    return [...depts.entries()]
+      .map(([id, paths]) => ({
+        id,
+        name: id ? deptName(id) : "No department",
+        paths: [...paths.values()]
+          .map((g) => ({ ...g, items: g.items.sort(byTask) }))
+          .sort((a, b) => (a.path ? 0 : 1) - (b.path ? 0 : 1) || a.path.localeCompare(b.path)),
+      }))
       .sort((a, b) => (a.id ? 0 : 1) - (b.id ? 0 : 1) || a.name.localeCompare(b.name));
-    return { depts, children: (id: string) => sort(children.get(id) ?? []) };
-  }, [treeTasks, deptName]);
-
-  // Shown if it passes the shared filters and the search, or if something under it does.
-  const matches = (t: Task): boolean =>
-    (visible(t) && (!query || t.name.toLowerCase().includes(query.toLowerCase()))) || tree.children(t.id).some(matches);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mine, bucket, query, visible, deptName, titleOf]);
 
   // ---- Draft editing ------------------------------------------------------------------
   const toggle = (id: string) =>
@@ -194,10 +205,10 @@ export function PlanView({
         autoRun={planning}
       />
 
-      {/* ---- Tree ---- */}
-      <section className="rounded-[26px] p-4 glass sm:p-5 xl:col-span-7" aria-label="All tasks">
-        <div className="mb-4 flex flex-wrap items-center gap-2">
-          <h2 className="mr-auto text-sm font-bold uppercase tracking-[0.12em] text-ink-2">All open work</h2>
+      {/* ---- Open tasks ---- */}
+      <section className="rounded-[26px] p-4 glass sm:p-5 xl:col-span-7" aria-label="Open tasks">
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <h2 className="mr-auto text-sm font-bold uppercase tracking-[0.12em] text-ink-2">Open tasks</h2>
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-3" />
             <input
@@ -208,49 +219,60 @@ export function PlanView({
               className="h-9 w-48 rounded-full bg-white/5 pl-9 pr-3 text-sm text-ink placeholder:text-ink-3 ring-1 ring-white/10"
             />
           </div>
-          <button
-            onClick={() => setCollapsed(new Set())}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-ink-3 glass-chip hover:text-ink"
-          >
-            <ChevronsUpDown className="size-3.5" /> Expand
-          </button>
-          <button
-            onClick={() => setCollapsed(new Set(tasks.filter((t) => tree.children(t.id).length).map((t) => t.id)))}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-ink-3 glass-chip hover:text-ink"
-          >
-            <ChevronsDownUp className="size-3.5" /> Collapse
-          </button>
         </div>
-        <p className="mb-3 text-xs text-ink-3">Tick tasks or drag them into today&apos;s plan. Projects › Missions › Tasks, by department.</p>
 
-        <div className="scroll-thin max-h-[72vh] space-y-5 overflow-y-auto pr-1" role="tree">
-          {tree.depts.map((d) => {
-            const roots = d.roots.filter(matches);
-            if (!roots.length) return null;
+        <div role="tablist" aria-label="Task status" className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {BUCKETS.map((b) => {
+            const on = bucket === b.key;
             return (
-              <div key={d.id || "none"} role="group" aria-label={d.name}>
-                <div className="sticky top-0 z-10 mb-1 flex items-center gap-2 rounded-xl bg-[#0d1020]/80 px-2 py-1.5 backdrop-blur">
-                  <span className="size-2 rounded-full" style={{ background: d.id ? `hsl(${deptHue(d.id)} 85% 65%)` : "#8a92a6" }} />
-                  <span className="text-sm font-semibold text-ink">{d.name}</span>
-                  <span className="font-mono text-[11px] text-ink-3">{countAll(roots, tree.children)}</span>
-                </div>
-                {roots.map((t) => (
-                  <TreeRow
-                    key={t.id}
-                    task={t}
-                    depth={0}
-                    childrenOf={tree.children}
-                    collapsed={collapsed}
-                    setCollapsed={setCollapsed}
-                    inPlan={inPlan}
-                    toggle={toggle}
-                    matches={matches}
-                    openDetails={openDetails}
-                  />
-                ))}
-              </div>
+              <button
+                key={b.key}
+                role="tab"
+                aria-selected={on}
+                onClick={() => setBucket(b.key)}
+                className={cx(
+                  "rounded-2xl px-3 py-2.5 text-left ring-1 transition-colors",
+                  on ? b.on : "bg-white/[0.03] ring-white/10 hover:bg-white/[0.06]",
+                )}
+              >
+                <span className={cx("block text-[11px] font-bold uppercase tracking-[0.1em]", on ? b.text : "text-ink-3")}>{b.label}</span>
+                <span className="mt-0.5 flex items-baseline gap-1.5">
+                  <span className="text-2xl font-semibold tabular-nums text-ink">{counts[b.key].n}</span>
+                  {counts[b.key].n > 0 && <span className="font-mono text-[11px] text-ink-3">{fmtSum(counts[b.key].min)}</span>}
+                </span>
+              </button>
             );
           })}
+        </div>
+        <p className="mb-3 text-xs text-ink-3">
+          {BUCKETS.find((b) => b.key === bucket)!.hint} Tick a task or drag it into today&apos;s plan.
+        </p>
+
+        <div className="scroll-thin max-h-[64vh] space-y-5 overflow-y-auto pr-1" role="tabpanel">
+          {groups.length === 0 && (
+            <div className="rounded-2xl border border-dashed border-white/15 px-4 py-10 text-center text-sm text-ink-3">
+              {query ? "No task matches the search." : `Nothing ${BUCKETS.find((b) => b.key === bucket)!.empty}.`}
+            </div>
+          )}
+          {groups.map((d) => (
+            <div key={d.id || "none"} role="group" aria-label={d.name}>
+              <div className="sticky top-0 z-10 mb-1 flex items-center gap-2 rounded-xl bg-[#0d1020]/80 px-2 py-1.5 backdrop-blur">
+                <span className="size-2 rounded-full" style={{ background: d.id ? `hsl(${deptHue(d.id)} 85% 65%)` : "#8a92a6" }} />
+                <span className="text-sm font-semibold text-ink">{d.name}</span>
+                <span className="font-mono text-[11px] text-ink-3">{d.paths.reduce((n, g) => n + g.items.length, 0)}</span>
+              </div>
+              {d.paths.map((g) => (
+                <div key={g.path || "loose"} className="mb-2">
+                  <p className="truncate px-2 pb-0.5 pt-1 text-[11px] text-ink-3" title={g.path || undefined}>
+                    {g.path || "Not under a project or mission"}
+                  </p>
+                  {g.items.map((t) => (
+                    <TaskRow key={t.id} task={t} idx={inPlan.get(t.id)} toggle={toggle} openDetails={openDetails} />
+                  ))}
+                </div>
+              ))}
+            </div>
+          ))}
         </div>
       </section>
 
@@ -411,139 +433,63 @@ export function PlanView({
   );
 }
 
-function fromTree(t: TreeTask): Task {
-  return {
-    ...t,
-    priority: null, estMin: null, sprintId: null, focus: null, focusOrder: null, noise: false, idleSince: null,
-    idleReminder: null, idleMinutes: 0, idleLog: "", doneAs: null, missedOn: null, editedAt: t.doneAt ?? t.createdAt,
-  };
+type BucketKey = "todo" | "doing" | "blocked" | "blocking";
+const BUCKETS: { key: BucketKey; label: string; hint: string; empty: string; on: string; text: string }[] = [
+  { key: "todo", label: "To do", hint: "To Start and Backlog.", empty: "to do", on: "bg-white/[0.08] ring-white/30", text: "text-ink" },
+  { key: "doing", label: "Working on it", hint: "In progress.", empty: "in progress", on: "bg-primary/15 ring-primary/50", text: "text-primary-hi" },
+  { key: "blocked", label: "Blocked", hint: "Waiting on something else.", empty: "blocked", on: "bg-danger/12 ring-danger/45", text: "text-danger-hi" },
+  { key: "blocking", label: "Blocking", hint: "Other work is waiting on these.", empty: "blocking anything", on: "bg-warning/10 ring-warning/40", text: "text-warning" },
+];
+function bucketOf(status: string | null): BucketKey {
+  if (status === "BLOCKING") return "blocking";
+  if (status === "Blocked") return "blocked";
+  if ((STATUS_GROUPS.doing as readonly string[]).includes(status ?? "")) return "doing";
+  return "todo";
 }
 
-function countAll(list: Task[], childrenOf: (id: string) => Task[]): number {
-  return list.reduce((n, t) => n + 1 + countAll(childrenOf(t.id), childrenOf), 0);
-}
-
-function TreeRow({
-  task,
-  depth,
-  childrenOf,
-  collapsed,
-  setCollapsed,
-  inPlan,
-  toggle,
-  matches,
-  openDetails,
-}: {
-  task: Task;
-  depth: number;
-  childrenOf: (id: string) => Task[];
-  collapsed: Set<string>;
-  setCollapsed: (fn: (s: Set<string>) => Set<string>) => void;
-  inPlan: Map<string, number>;
-  toggle: (id: string) => void;
-  matches: (t: Task) => boolean;
-  openDetails: (id: string) => void;
-}) {
+function TaskRow({ task, idx, toggle, openDetails }: { task: Task; idx: number | undefined; toggle: (id: string) => void; openDetails: (id: string) => void }) {
   const { today, apply } = useMC();
-  const kids = childrenOf(task.id).filter(matches);
-  // A project or mission lasts as long as the open work under it (unknown lengths count as 1h).
-  const rollup = (id: string): number => {
-    const open = childrenOf(id).filter((k) => !isDoneStatus(k.status));
-    return open.reduce((a, k) => a + (childrenOf(k.id).length ? rollup(k.id) : lengthOf(k.estMin)), 0);
-  };
-  const hasKids = childrenOf(task.id).length > 0;
-  const isCollapsed = collapsed.has(task.id);
-  const idx = inPlan.get(task.id);
   const planned = idx !== undefined;
-  const levelColor = { project: "bg-level-project", mission: "bg-level-mission", task: "bg-level-task" }[task.level ?? "task"];
-  const finished = isDoneStatus(task.status);
   return (
-    <div role="treeitem" data-task-id={task.id} aria-expanded={kids.length ? !isCollapsed : undefined} aria-selected={planned}>
-      <div
-        draggable={!finished}
-        onDragStart={(e) => e.dataTransfer.setData("text/plain", task.id)}
-        className={cx(
-          "group flex min-h-9 items-center gap-1.5 rounded-lg pr-2 transition-colors hover:bg-white/6",
-          planned && "bg-primary/12 hover:bg-primary/18",
+    <div
+      data-task-id={task.id}
+      draggable
+      onDragStart={(e) => e.dataTransfer.setData("text/plain", task.id)}
+      className={cx(
+        "group flex min-h-9 items-center gap-2 rounded-lg pl-2 pr-2 transition-colors hover:bg-white/6",
+        planned && "bg-primary/12 hover:bg-primary/18",
+      )}
+    >
+      <input
+        type="checkbox"
+        checked={planned}
+        onChange={() => toggle(task.id)}
+        aria-label={`Plan "${task.name}" for today`}
+        className="size-4 shrink-0 accent-[#1856ff]"
+      />
+      <button onClick={() => openDetails(task.id)} className="min-w-0 flex-1 truncate text-left text-[13px] text-ink-2 hover:text-ink">
+        {task.name}
+      </button>
+      <div className="hidden shrink-0 items-center gap-1.5 sm:flex">
+        {task.status && !["To Start", "Working on it", "Blocked", "BLOCKING"].includes(task.status) && (
+          <span className="text-[11px] text-ink-3">{task.status}</span>
         )}
-        style={{ paddingLeft: depth * 22 + 4 }}
-      >
-        <button
-          onClick={() =>
-            setCollapsed((s) => {
-              const n = new Set(s);
-              if (n.has(task.id)) n.delete(task.id);
-              else n.add(task.id);
-              return n;
-            })
-          }
-          aria-label={isCollapsed ? "Expand" : "Collapse"}
-          className={cx("grid size-6 shrink-0 place-items-center rounded text-ink-3 hover:bg-white/10", !kids.length && "invisible")}
-        >
-          <ChevronRight className={cx("size-3.5 transition-transform", !isCollapsed && "rotate-90")} />
-        </button>
-        <input
-          type="checkbox"
-          checked={planned}
-          disabled={finished}
-          onChange={() => toggle(task.id)}
-          aria-label={finished ? `"${task.name}" is ${task.status}` : `Plan "${task.name}" for today`}
-          className="size-4 shrink-0 accent-[#1856ff] disabled:opacity-30"
-        />
-        <span className={cx("ml-1 size-2 shrink-0 rounded-full", levelColor)} title={task.level ? LEVEL_LABELS[task.level] : "Task"} />
-        <button
-          onClick={() => (finished ? task.url && window.open(task.url, "_blank", "noopener") : openDetails(task.id))}
-          title={finished ? "Open in Notion" : undefined}
-          className={cx(
-            "min-w-0 flex-1 truncate text-left",
-            finished && "line-through decoration-ink-3/60 opacity-60",
-            task.level === "project" ? "text-[14px] font-semibold text-ink" : task.level === "mission" ? "text-[13.5px] font-medium text-ink" : "text-[13px] text-ink-2",
-          )}
-        >
-          {task.name}
-        </button>
-        <div className="hidden shrink-0 items-center gap-1.5 sm:flex">
-          {finished && <span className="text-[11px] font-semibold text-success">{task.status}</span>}
-          {isBlocked(task) && <span className="text-[11px] font-semibold text-danger-hi">Blocked</span>}
-          {task.focus === "detour" ? (
-            <span className="text-[11px] text-noise">working on noise</span>
-          ) : (
-            task.focus && <span className="text-[11px] text-primary-hi">in focus</span>
-          )}
-          <BoardBadge board={task.board} />
-          <PriorityPill p={task.priority} />
-          <DueBadge due={task.due} today={today} />
-          {planned && (
-            <span className={cx("rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold", SLOT_STYLE[slotFor(idx!)])}>
-              {idx === 0 ? "MAIN" : `#${idx}`}
-            </span>
-          )}
-        </div>
-        {hasKids ? (
-            <span className="w-[4.5rem] px-1.5 text-right font-mono text-[11px] text-ink-3" title="All the open work under it">
-              {fmtSum(rollup(task.id))}
-            </span>
-          ) : (
-            <span className="w-[4.5rem]">
-              <LengthCell value={task.estMin} disabled={finished || task.board === "influity"} onChange={(m) => apply({ changes: [{ id: task.id, patch: { estMin: m } }], creates: [] })} />
-            </span>
-          )}
+        {task.focus === "detour" ? (
+          <span className="text-[11px] text-noise">working on noise</span>
+        ) : (
+          task.focus && <span className="text-[11px] text-primary-hi">in focus</span>
+        )}
+        <PriorityPill p={task.priority} />
+        <DueBadge due={task.due} today={today} />
+        {planned && (
+          <span className={cx("rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold", SLOT_STYLE[slotFor(idx!)])}>
+            {idx === 0 ? "MAIN" : `#${idx}`}
+          </span>
+        )}
       </div>
-      {!isCollapsed &&
-        kids.map((k) => (
-          <TreeRow
-            key={k.id}
-            task={k}
-            depth={depth + 1}
-            childrenOf={childrenOf}
-            collapsed={collapsed}
-            setCollapsed={setCollapsed}
-            inPlan={inPlan}
-            toggle={toggle}
-            matches={matches}
-            openDetails={openDetails}
-          />
-        ))}
+      <span className="w-[4.5rem]">
+        <LengthCell value={task.estMin} onChange={(m) => apply({ changes: [{ id: task.id, patch: { estMin: m } }], creates: [] })} />
+      </span>
     </div>
   );
 }

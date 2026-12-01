@@ -203,7 +203,7 @@ export const LIVE_TOOLS = [
     type: "function",
     name: "show_on_screen",
     description:
-      "Change what the screen shows, without changing any task: switch view, point at items (scrolls to them and lights them up), open an item's details, filter or search the board. Views: focus (the board), plan (plan + recommendations + all open work), calendar (the week's planned slots, focus blocks and Google events), database (tasks, departments and sprints as tables), timeline, knowhow, days (day log), tokens, company, worries. profile opens the Profile & integrations sheet. Use it whenever you talk about specific items, and for every 'show me', 'pull up', 'open', 'let me see', 'filter'. Call it once with everything at the same time.",
+      "Change what the screen shows, without changing any task: switch view, point at items (scrolls to them and lights them up), open an item's details, filter or search the board. Views: focus (the board), plan (plan + recommendations + open tasks in four boxes: to do, working on it, blocked, blocking), calendar (the week's planned slots, focus blocks and Google events), database (tasks, departments and sprints as tables), timeline, knowhow, days (day log), tokens, company, worries. profile opens the Profile & integrations sheet. Use it whenever you talk about specific items, and for every 'show me', 'pull up', 'open', 'let me see', 'filter'. Call it once with everything at the same time.",
     parameters: obj({
       view: { type: "string", enum: SCREEN_VIEWS },
       highlight: { type: "array", items: alias("an item to point at"), description: "Items to scroll to and light up" },
