@@ -11,7 +11,8 @@ import {
   Clock,
   Link2,
   Loader2,
-  Pin,
+  Info,
+  Lock,
   PinOff,
   Settings2,
   Sparkles,
@@ -25,7 +26,10 @@ import {
   deleteBlock,
   disconnectGoogle,
   estimateMissing,
+  googleCalendars,
+  moveBlock,
   moveSlot,
+  setCalendarSelected,
   pinSlot,
   runSchedule,
   saveSettings,
@@ -260,6 +264,78 @@ export function CalendarView({ docked = false }: { docked?: boolean } = {}) {
     void load();
   };
 
+  // ---- Drag and drop: a click on a suggestion locks it, a click on anything else opens it; a drag
+  // moves it (and locks it). Tasks in the way are pushed, swapped or released (lib/reflow.ts).
+  const [ghost, setGhost] = useState<DragGhost | null>(null);
+  const ghostRef = useRef<DragGhost | null>(null);
+  const showGhost = (g: DragGhost | null) => {
+    ghostRef.current = g;
+    setGhost(g);
+  };
+  const patchSlot = (id: string, patch: Partial<WeekSlot>) => setData((d) => (d ? { ...d, slots: d.slots.map((x) => (x.id === id ? { ...x, ...patch } : x)) } : d));
+  const lockSlot = (sl: WeekSlot) => {
+    patchSlot(sl.id, { pinned: true });
+    void act(`pin-${sl.id}`, () => pinSlot(sl.id, true), () => `Locked in: ${sl.taskName}. Suggestions moved around it.`);
+  };
+  const reflowText = (r: ActionResult & { ok: true }, name: string, at: number) => {
+    const moves = (r.reflow ?? []).map((n) =>
+      n.action === "release"
+        ? `Released “${n.taskName}” to be re-planned (${n.why})`
+        : `${n.action === "swap" ? "Swapped" : "Pushed"} “${n.taskName}” to ${fmtTime(n.start!, tz)} (${n.why})`,
+    );
+    return [`Locked “${name}” at ${fmtTime(at, tz)}.`, ...moves].join(" ");
+  };
+  const onDragStart: DragStart = (e, item, onClick) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest("[data-nodrag]")) return;
+    const col = (e.currentTarget as HTMLElement).closest<HTMLElement>("[data-day]");
+    if (!col?.dataset.day) return;
+    const zone = data?.timeZone ?? "America/Toronto";
+    const rect = col.getBoundingClientRect();
+    const grabMin = ((e.clientY - rect.top) / HOUR_PX) * 60 - (Date.parse(item.start) - zonedInstant(col.dataset.day, "00:00", zone)) / 60000;
+    const dur = (Date.parse(item.end) - Date.parse(item.start)) / 60000;
+    const touch = e.pointerType === "touch";
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    let moved = false;
+    const move = (ev: PointerEvent) => {
+      if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
+      moved = true;
+      if (touch) return; // a finger scrolls; dragging is for the mouse
+      ev.preventDefault();
+      const target = document
+        .elementsFromPoint(ev.clientX, ev.clientY)
+        .map((el) => (el as HTMLElement).closest?.<HTMLElement>("[data-day]"))
+        .find((el): el is HTMLElement => !!el);
+      if (!target?.dataset.day) return;
+      const r = target.getBoundingClientRect();
+      const m = Math.max(0, Math.min(24 * 60 - dur, Math.round((((ev.clientY - r.top) / HOUR_PX) * 60 - grabMin) / 15) * 15));
+      showGhost({ item, day: target.dataset.day, startMin: m });
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      const g = ghostRef.current;
+      showGhost(null);
+      if (!moved) return onClick();
+      if (touch || !g) return;
+      const startAt = zonedInstant(g.day, hhmmOf(g.startMin), zone);
+      if (Math.abs(startAt - Date.parse(item.start)) < 60000) return;
+      const from = new Date(startAt).toISOString();
+      const to = new Date(startAt + dur * 60000).toISOString();
+      if (item.kind === "slot") {
+        patchSlot(item.id, { start: from, end: to, pinned: true });
+        void act(`move-${item.id}`, () => moveSlot(item.id, from, to), (r) => reflowText(r, item.label, startAt));
+      } else {
+        setData((d) => (d ? { ...d, blocks: d.blocks.map((b) => (b.id === item.id ? { ...b, start: from, end: to } : b)) } : d));
+        void act("block", () => moveBlock(item.id, from, to), () => `Moved the block to ${fmtTime(startAt, zone)}. Suggestions re-planned.`);
+      }
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  };
+
   if (error && !data) return <div className="rounded-3xl p-5 text-sm text-danger-hi glass">Couldn&apos;t load the calendar: {error}</div>;
   if (!data) return <div className="rounded-3xl p-5 text-sm text-ink-3 glass">Loading the calendar…</div>;
 
@@ -325,6 +401,7 @@ export function CalendarView({ docked = false }: { docked?: boolean } = {}) {
             <Sparkles className="size-3.5 text-known" /> Fill missing lengths
             {data.noLength.length > 0 && <span className="rounded-full bg-white/10 px-1.5 font-mono text-[10px]">{data.noLength.length}</span>}
           </button>
+          {g.connected && <CalendarsMenu canRead={g.canReadEvents} onChanged={(text) => { setNote({ tone: "ok", text }); void load(); }} />}
           {g.connected ? (
             <button
               onClick={() => {
@@ -352,12 +429,18 @@ export function CalendarView({ docked = false }: { docked?: boolean } = {}) {
         </div>
       </section>
 
-      {(note || g.lastError || data.warnings.length > 0) && (
+      {(note || g.lastError || (g.connected && !g.canReadEvents) || data.warnings.length > 0) && (
         <div className="space-y-2" aria-live="polite">
           {note && (
             <p className={cx("rounded-2xl px-4 py-2.5 text-sm glass", note.tone === "error" ? "text-danger-hi" : "text-ink-2")}>{note.text}</p>
           )}
           {!g.connected && g.lastError && <p className="rounded-2xl px-4 py-2.5 text-sm text-warning glass">{g.lastError}</p>}
+          {g.connected && !g.canReadEvents && (
+            <p className="rounded-2xl px-4 py-2.5 text-sm text-ink-2 glass">
+              Meetings show as “Busy” because Google was connected before Mission Control could read meeting names.{" "}
+              <a href="/api/google/connect" className="font-semibold text-primary-hi underline">Reconnect Google</a> to see what each meeting is and pick which calendars count.
+            </p>
+          )}
           {data.warnings.map((w) => (
             <p key={w} className="rounded-2xl px-4 py-2.5 text-sm text-warning glass">{w}</p>
           ))}
@@ -429,9 +512,12 @@ export function CalendarView({ docked = false }: { docked?: boolean } = {}) {
                   busyAction={busy}
                   onBlock={(b) => setDialog({ kind: "block", block: b, day: shownDay })}
                   onSlot={(sl) => setDialog({ kind: "slot", slot: sl })}
-                  onPin={(sl) => act(`pin-${sl.id}`, () => pinSlot(sl.id, !sl.pinned), () => (sl.pinned ? "Unpinned: the planner may move it again." : "Pinned where it is."))}
+                  onPin={(sl) => act(`pin-${sl.id}`, () => pinSlot(sl.id, !sl.pinned), () => (sl.pinned ? "Unlocked: it's a suggestion again." : "Locked where it is."))}
+                  onLock={lockSlot}
                   isDone={isDone}
                   onDone={toggleDone}
+                  onDragStart={onDragStart}
+                  ghost={ghost}
                 />
               </div>
             </div>
@@ -476,9 +562,12 @@ export function CalendarView({ docked = false }: { docked?: boolean } = {}) {
                 busyAction={busy}
                 onBlock={(b) => setDialog({ kind: "block", block: b, day: d })}
                 onSlot={(s) => setDialog({ kind: "slot", slot: s })}
-                onPin={(s) => act(`pin-${s.id}`, () => pinSlot(s.id, !s.pinned), () => (s.pinned ? "Unpinned: the planner may move it again." : "Pinned where it is."))}
+                onPin={(s) => act(`pin-${s.id}`, () => pinSlot(s.id, !s.pinned), () => (s.pinned ? "Unlocked: it's a suggestion again." : "Locked where it is."))}
+                onLock={lockSlot}
                 isDone={isDone}
                 onDone={toggleDone}
+                onDragStart={onDragStart}
+                ghost={ghost}
               />
             ))}
           </div>
@@ -513,8 +602,10 @@ export function CalendarView({ docked = false }: { docked?: boolean } = {}) {
           blockLabel={blockLabel}
           onBlock={(b) => setDialog({ kind: "block", block: b, day: shownDay })}
           onSlot={(s) => setDialog({ kind: "slot", slot: s })}
+          onLock={lockSlot}
           isDone={isDone}
           onDone={toggleDone}
+          now={now}
         />
       </section>
 
@@ -620,7 +711,7 @@ export function CalendarView({ docked = false }: { docked?: boolean } = {}) {
             if (await act("slot", () => pinSlot(s.id, !s.pinned), () => (s.pinned ? "Unpinned." : "Pinned where it is."))) setDialog(null);
           }}
           onMove={async (from, to) => {
-            if (await act("slot", () => moveSlot(dialog.slot.id, from, to), (r) => `Moved and pinned. ${summaryText(r.summary)}`)) setDialog(null);
+            if (await act("slot", () => moveSlot(dialog.slot.id, from, to), (r) => reflowText(r, dialog.slot.taskName, Date.parse(from)))) setDialog(null);
           }}
         />
       )}
@@ -642,6 +733,10 @@ export function CalendarView({ docked = false }: { docked?: boolean } = {}) {
 
 // ---- One day column of the week grid ---------------------------------------------------------------------
 
+type DragItem = { kind: "slot" | "block"; id: string; start: string; end: string; label: string };
+type DragGhost = { item: DragItem; day: string; startMin: number };
+type DragStart = (e: React.PointerEvent<HTMLElement>, item: DragItem, onClick: () => void) => void;
+
 function DayColumn({
   day,
   data,
@@ -653,8 +748,11 @@ function DayColumn({
   onBlock,
   onSlot,
   onPin,
+  onLock,
   isDone,
   onDone,
+  onDragStart,
+  ghost,
 }: {
   day: string;
   data: WeekData;
@@ -666,17 +764,20 @@ function DayColumn({
   onBlock: (b: WeekBlock) => void;
   onSlot: (s: WeekSlot) => void;
   onPin: (s: WeekSlot) => void;
+  onLock: (s: WeekSlot) => void;
   isDone: (taskId: string) => boolean;
   onDone: (s: WeekSlot) => void;
+  onDragStart: DragStart;
+  ghost: DragGhost | null;
 }) {
   const hours = data.settings.hours[weekdayOf(day)];
   const work = hours ? { top: Number(hours.start.slice(0, 2)) * 60 + Number(hours.start.slice(3)), bottom: Number(hours.end.slice(0, 2)) * 60 + Number(hours.end.slice(3)) } : null;
   const blocks = data.blocks.map((b) => ({ b, at: onDay(b.start, b.end, day, tz) })).filter((x) => x.at);
-  type Item = { kind: "busy"; start: string; end: string } | { kind: "slot"; slot: WeekSlot };
+  type Item = { kind: "busy"; start: string; end: string; title?: string; color?: string } | { kind: "slot"; slot: WeekSlot };
   const items = layLanes<Item>([
     ...data.busy.flatMap((b) => {
       const at = onDay(b.start, b.end, day, tz);
-      return at ? [{ item: { kind: "busy" as const, start: b.start, end: b.end }, ...at }] : [];
+      return at ? [{ item: { kind: "busy" as const, start: b.start, end: b.end, title: b.title, color: b.color }, ...at }] : [];
     }),
     ...data.slots.flatMap((s) => {
       const at = onDay(s.start, s.end, day, tz);
@@ -685,16 +786,17 @@ function DayColumn({
   ]);
   const nowAt = now ? onDay(new Date(now).toISOString(), new Date(now + 60000).toISOString(), day, tz) : null;
   const px = (m: number) => (m / 60) * HOUR_PX;
+  const dragging = ghost?.item.id;
 
   return (
-    <div className="relative border-l border-white/6">
+    <div className="relative border-l border-white/6" data-day={day}>
       {/* hour lines + working hours */}
       {Array.from({ length: 24 }, (_, h) => (
         <div key={h} className="absolute inset-x-0 border-t border-white/[0.05]" style={{ top: h * HOUR_PX }} aria-hidden />
       ))}
       {work && <div className="absolute inset-x-0 bg-white/[0.035]" style={{ top: px(work.top), height: px(work.bottom - work.top) }} aria-hidden />}
 
-      {/* blocks: tinted bands under everything */}
+      {/* blocks: tinted bands under everything; drag to move */}
       {blocks.map(({ b, at }) => {
         const hue = b.departmentIds[0] ? deptHue(b.departmentIds[0]) : null;
         const color = hue === null ? ({ known: "247 195 60", priority: "255 99 99", unknown: "255 150 70", free: "160 160 175", area: "91 135 255" }[b.kind] ?? "91 135 255") : null;
@@ -702,12 +804,20 @@ function DayColumn({
         const edge = hue !== null ? `hsl(${hue} 85% 65% / 0.55)` : `rgb(${color} / 0.55)`;
         const r = b.report;
         return (
-          <button
+          <div
             key={b.id}
-            onClick={() => onBlock(b)}
-            className="absolute inset-x-0.5 overflow-hidden rounded-lg border-l-2 px-1.5 pt-0.5 text-left"
+            role="button"
+            tabIndex={0}
+            onPointerDown={(e) => onDragStart(e, { kind: "block", id: b.id, start: b.start, end: b.end, label: blockLabel(b) }, () => onBlock(b))}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onBlock(b);
+              }
+            }}
+            className={cx("absolute inset-x-0.5 cursor-grab select-none overflow-hidden rounded-lg border-l-2 px-1.5 pt-0.5 text-left", dragging === b.id && "opacity-40")}
             style={{ top: px(at!.top), height: px(at!.bottom - at!.top), background: bg, borderColor: edge }}
-            title={`${blockLabel(b)} · ${fmtTime(b.start, tz)}–${fmtTime(b.end, tz)}${r ? ` · ${fmtLen(r.freeMin)} free` : ""}`}
+            title={`${blockLabel(b)} · ${fmtTime(b.start, tz)}–${fmtTime(b.end, tz)}${r ? ` · ${fmtLen(r.freeMin)} free` : ""} · drag to move`}
           >
             <span className="block truncate text-[10px] font-semibold uppercase tracking-wide text-ink-2">{blockLabel(b)}</span>
             {r && (
@@ -715,68 +825,125 @@ function DayColumn({
                 {fmtLen(r.freeMin)} free{r.overflowTaskIds.length ? ` · ${r.overflowTaskIds.length} didn't fit` : ""}
               </span>
             )}
-          </button>
+          </div>
         );
       })}
 
-      {/* busy events and task slots */}
+      {/* meetings and tasks: locked tasks fill their lane, suggestions sit on the right until hovered */}
       {items.map((p) => {
-        const style = {
-          top: px(p.top) + 1,
-          height: Math.max(px(p.bottom - p.top) - 2, 14),
-          left: `calc(${(p.lane / p.lanes) * 100}% + 3px)`,
-          width: `calc(${100 / p.lanes}% - 6px)`,
-        };
-        if (p.item.kind === "busy")
+        const L = `calc(${(p.lane / p.lanes) * 100}% + 3px)`;
+        const W = `calc(${100 / p.lanes}% - 6px)`;
+        const top = px(p.top) + 1;
+        const height = Math.max(px(p.bottom - p.top) - 2, 14);
+        if (p.item.kind === "busy") {
+          const tall = p.bottom - p.top >= 40;
           return (
             <div
-              key={`busy-${p.item.start}-${p.top}`}
+              key={`busy-${p.item.start}-${p.top}-${p.item.title ?? ""}`}
               className="absolute overflow-hidden rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] font-medium text-ink-3 ring-1 ring-white/10 [background-image:repeating-linear-gradient(135deg,transparent_0_6px,rgb(255_255_255/0.04)_6px_12px)]"
-              style={style}
-              title={`Busy · ${fmtTime(p.item.start, tz)}–${fmtTime(p.item.end, tz)}`}
+              style={{ top, height, left: L, width: W, ...(p.item.color ? { boxShadow: `inset 3px 0 0 ${p.item.color}` } : {}) }}
+              title={`${p.item.title || "Busy"} · ${fmtTime(p.item.start, tz)}–${fmtTime(p.item.end, tz)}`}
             >
-              Busy
+              <span className={cx("block font-semibold text-ink-2", tall ? "line-clamp-2" : "truncate")}>{p.item.title || "Busy"}</span>
+              {tall && <span className="block truncate">{fmtTime(p.item.start, tz)}–{fmtTime(p.item.end, tz)}</span>}
             </div>
           );
+        }
         const s = p.item.slot;
         const dept = deptOf(s.taskId);
         const hue = dept ? deptHue(dept) : 220;
         const len = lenMin(s.start, s.end);
         const short = p.bottom - p.top < 40;
+        const past = Date.parse(s.end) < now;
+        const suggestion = !s.pinned && !past;
+        const SL = `calc(${(p.lane / p.lanes) * 100}% + ${100 / p.lanes}% * 0.42 + 3px)`;
+        const SW = `calc(${100 / p.lanes}% * 0.58 - 6px)`;
+        const vars = { "--l": suggestion ? SL : L, "--w": suggestion ? SW : W, "--fl": L, "--fw": W } as React.CSSProperties;
         return (
           <div
             key={s.id}
             data-task-id={s.taskId}
+            role="button"
+            tabIndex={0}
+            onPointerDown={(e) => onDragStart(e, { kind: "slot", id: s.id, start: s.start, end: s.end, label: s.taskName }, () => (suggestion ? onLock(s) : onSlot(s)))}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                if (suggestion) onLock(s);
+                else onSlot(s);
+              }
+            }}
             className={cx(
-              "group absolute overflow-hidden rounded-md border-l-[3px] text-left shadow-[0_6px_16px_-8px_rgb(0_0_0/0.8)]",
+              "group absolute left-[var(--l)] w-[var(--w)] cursor-grab select-none overflow-hidden rounded-md text-left transition-[left,width,opacity] duration-150 hover:left-[var(--fl)] hover:z-20 hover:w-[var(--fw)] focus-visible:left-[var(--fl)] focus-visible:z-20 focus-visible:w-[var(--fw)]",
+              suggestion
+                ? "border border-dashed opacity-80 hover:opacity-100"
+                : "border-l-[3px] shadow-[0_6px_16px_-8px_rgb(0_0_0/0.8)]",
               s.inProgress && "ring-1 ring-primary-hi/70",
-              Date.parse(s.end) < now && "opacity-50",
+              past && "opacity-50",
+              dragging === s.id && "opacity-30",
             )}
-            style={{ ...style, background: `hsl(${hue} 45% 22% / 0.92)`, borderColor: `hsl(${hue} 85% 65%)` }}
+            style={{
+              ...vars,
+              top,
+              height,
+              background: suggestion ? `hsl(${hue} 40% 20% / 0.6)` : `hsl(${hue} 45% 22% / 0.95)`,
+              borderColor: suggestion ? `hsl(${hue} 80% 65% / 0.7)` : `hsl(${hue} 85% 65%)`,
+            }}
+            title={`${s.taskName} · ${fmtTime(s.start, tz)}–${fmtTime(s.end, tz)} · ${fmtLen(len)}${suggestion ? " · suggested: click to lock it in, or drag it to a time" : " · locked: drag to move"}`}
           >
-            <DoneBox done={isDone(s.taskId)} name={s.taskName} onClick={() => onDone(s)} className="absolute left-1 top-1" />
-            <button onClick={() => onSlot(s)} className={cx("block size-full py-0.5 pl-6 pr-6 text-left", isDone(s.taskId) && "line-through decoration-ink-3")} title={`${s.taskName} · ${fmtTime(s.start, tz)}–${fmtTime(s.end, tz)} · ${fmtLen(len)}`}>
-              <span className={cx("flex items-start gap-1 text-[11px] font-semibold leading-tight text-ink", short ? "truncate" : "line-clamp-2")}>
+            <span data-nodrag>
+              <DoneBox done={isDone(s.taskId)} name={s.taskName} onClick={() => onDone(s)} className="absolute left-1 top-1" />
+            </span>
+            <div className={cx("size-full py-0.5 pl-6 pr-6", isDone(s.taskId) && "line-through decoration-ink-3")}>
+              <span className={cx("flex items-start gap-1 text-[11px] font-semibold leading-tight", suggestion ? "text-ink-2" : "text-ink", short ? "truncate" : "line-clamp-2")}>
                 {s.atRisk && <AlertTriangle className="mt-px size-3 shrink-0 text-warning" aria-label="At risk" />}
                 <span className={short ? "truncate" : ""}>{s.taskName}</span>
               </span>
-              {!short && <span className="block text-[10px] text-ink-2">{fmtTime(s.start, tz)} · {fmtLen(len)}</span>}
-            </button>
-            <button
-              onClick={() => onPin(s)}
-              disabled={busyAction === `pin-${s.id}`}
-              aria-label={s.pinned ? `Unpin ${s.taskName}` : `Pin ${s.taskName}`}
-              title={s.pinned ? "Pinned: the planner won't move it. Click to unpin." : "Pin it here"}
-              className={cx(
-                "absolute right-0.5 top-0.5 grid size-5 place-items-center rounded",
-                s.pinned ? "text-primary-hi" : "text-ink-3 opacity-0 hover:text-ink group-hover:opacity-100 focus-visible:opacity-100",
+              {!short && (
+                <span className="block truncate text-[10px] text-ink-3">
+                  {suggestion ? "Suggested · " : ""}
+                  {fmtTime(s.start, tz)} · {fmtLen(len)}
+                </span>
               )}
-            >
-              {s.pinned ? <Pin className="size-3" fill="currentColor" /> : <Pin className="size-3" />}
-            </button>
+            </div>
+            {suggestion ? (
+              <button
+                data-nodrag
+                onClick={() => onSlot(s)}
+                aria-label={`Details for ${s.taskName}`}
+                title="Details"
+                className="absolute right-0.5 top-0.5 grid size-5 place-items-center rounded text-ink-3 opacity-0 hover:text-ink group-hover:opacity-100 focus-visible:opacity-100"
+              >
+                <Info className="size-3" />
+              </button>
+            ) : (
+              !past && (
+                <button
+                  data-nodrag
+                  onClick={() => onPin(s)}
+                  disabled={busyAction === `pin-${s.id}`}
+                  aria-label={`Unlock ${s.taskName}`}
+                  title="Locked: the planner won't move it. Click to unlock (it becomes a suggestion again)."
+                  className="absolute right-0.5 top-0.5 grid size-5 place-items-center rounded text-primary-hi hover:text-ink"
+                >
+                  <Lock className="size-3" />
+                </button>
+              )
+            )}
           </div>
         );
       })}
+
+      {ghost && ghost.day === day && (
+        <div
+          className="pointer-events-none absolute inset-x-0.5 z-30 overflow-hidden rounded-md border-2 border-dashed border-primary-hi bg-primary/25 px-1.5 py-0.5 text-[10px] font-semibold text-ink"
+          style={{ top: px(ghost.startMin), height: Math.max(px(lenMin(ghost.item.start, ghost.item.end)), 14) }}
+          aria-hidden
+        >
+          <span className="block truncate">{ghost.item.label}</span>
+          <span className="block font-mono text-ink-2">{fmtTime(zonedInstant(day, hhmmOf(ghost.startMin), tz), tz)}</span>
+        </div>
+      )}
 
       {nowAt && (
         <div className="pointer-events-none absolute inset-x-0 z-10 flex items-center" style={{ top: px(nowAt.top) }} aria-hidden>
@@ -788,6 +955,8 @@ function DayColumn({
   );
 }
 
+const hhmmOf = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(Math.round(m % 60)).padStart(2, "0")}`;
+
 // ---- One day as a list (phones) ------------------------------------------------------------------------------
 
 function DayList({
@@ -798,8 +967,10 @@ function DayList({
   blockLabel,
   onBlock,
   onSlot,
+  onLock,
   isDone,
   onDone,
+  now,
 }: {
   day: string;
   data: WeekData;
@@ -808,8 +979,10 @@ function DayList({
   blockLabel: (b: WeekBlock) => string;
   onBlock: (b: WeekBlock) => void;
   onSlot: (s: WeekSlot) => void;
+  onLock: (s: WeekSlot) => void;
   isDone: (taskId: string) => boolean;
   onDone: (s: WeekSlot) => void;
+  now: number;
 }) {
   type Row = { at: number; key: string; node: React.ReactNode };
   const rows: Row[] = [];
@@ -838,11 +1011,14 @@ function DayList({
     if (!onDay(b.start, b.end, day, tz)) continue;
     rows.push({
       at: Date.parse(b.start),
-      key: `busy-${b.start}`,
+      key: `busy-${b.start}-${b.title ?? ""}`,
       node: (
-        <div className="flex items-center gap-3 rounded-2xl bg-white/5 px-3 py-2.5 text-sm text-ink-3">
+        <div className="flex items-center gap-3 rounded-2xl bg-white/5 px-3 py-2.5 text-sm text-ink-3" style={b.color ? { boxShadow: `inset 3px 0 0 ${b.color}` } : undefined}>
           <span className="w-16 shrink-0 font-mono text-[11px]">{fmtTime(b.start, tz)}</span>
-          Busy until {fmtTime(b.end, tz)}
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-semibold text-ink-2">{b.title || "Busy"}</span>
+            <span className="block text-xs">until {fmtTime(b.end, tz)}</span>
+          </span>
         </div>
       ),
     });
@@ -851,6 +1027,7 @@ function DayList({
     if (!onDay(s.start, s.end, day, tz)) continue;
     const dept = deptOf(s.taskId);
     const hue = dept ? deptHue(dept) : 220;
+    const suggestion = !s.pinned && Date.parse(s.end) >= now;
     rows.push({
       at: Date.parse(s.start),
       key: `s-${s.id}`,
@@ -858,10 +1035,16 @@ function DayList({
         <div className="flex items-center gap-2">
         <DoneBox done={isDone(s.taskId)} name={s.taskName} onClick={() => onDone(s)} big />
         <button
-          onClick={() => onSlot(s)}
+          onClick={() => (suggestion ? onLock(s) : onSlot(s))}
           data-task-id={s.taskId}
-          className={cx("flex min-w-0 flex-1 items-center gap-3 rounded-2xl border-l-[3px] px-3 py-2.5 text-left glass", s.inProgress && "ring-1 ring-primary-hi/60", isDone(s.taskId) && "opacity-60")}
-          style={{ borderLeftColor: `hsl(${hue} 85% 65%)` }}
+          title={suggestion ? "Suggested: tap to lock it in" : undefined}
+          className={cx(
+            "flex min-w-0 flex-1 items-center gap-3 rounded-2xl px-3 py-2.5 text-left",
+            suggestion ? "ml-6 border border-dashed opacity-80" : "border-l-[3px] glass",
+            s.inProgress && "ring-1 ring-primary-hi/60",
+            isDone(s.taskId) && "opacity-60",
+          )}
+          style={suggestion ? { borderColor: `hsl(${hue} 80% 65% / 0.6)`, background: `hsl(${hue} 40% 20% / 0.5)` } : { borderLeftColor: `hsl(${hue} 85% 65%)` }}
         >
           <span className="w-16 shrink-0 font-mono text-[11px] text-ink-3">{fmtTime(s.start, tz)}</span>
           <span className="min-w-0 flex-1">
@@ -869,10 +1052,15 @@ function DayList({
               {s.atRisk && <AlertTriangle className="size-3.5 shrink-0 text-warning" aria-label="At risk" />}
               <span className="truncate">{s.taskName}</span>
             </span>
-            <span className="block text-xs text-ink-3">{fmtLen(lenMin(s.start, s.end))}</span>
+            <span className="block text-xs text-ink-3">{suggestion ? "Suggested · tap to lock · " : ""}{fmtLen(lenMin(s.start, s.end))}</span>
           </span>
-          {s.pinned && <Pin className="size-3.5 shrink-0 text-primary-hi" fill="currentColor" aria-label="Pinned" />}
+          {s.pinned && <Lock className="size-3.5 shrink-0 text-primary-hi" aria-label="Locked" />}
         </button>
+        {suggestion && (
+          <button onClick={() => onSlot(s)} aria-label={`Details for ${s.taskName}`} className="grid size-8 shrink-0 place-items-center rounded-full text-ink-3 glass-chip">
+            <Info className="size-3.5" />
+          </button>
+        )}
         </div>
       ),
     });
@@ -888,6 +1076,82 @@ function DayList({
 }
 
 // ---- Small pieces ---------------------------------------------------------------------------------------------
+
+/** Which Google calendars count: their meetings show on the calendar and are planned around. */
+function CalendarsMenu({ canRead, onChanged }: { canRead: boolean; onChanged: (text: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [list, setList] = useState<{ id: string; name: string; primary: boolean; color: string | null; selected: boolean }[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState<string | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: PointerEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener("pointerdown", close);
+    return () => window.removeEventListener("pointerdown", close);
+  }, [open]);
+  const show = async () => {
+    setOpen((o) => !o);
+    if (open || !canRead) return;
+    setError(null);
+    const r = await googleCalendars();
+    if (r.ok) setList(r.calendars);
+    else setError(r.error);
+  };
+  const toggle = async (id: string, name: string, selected: boolean) => {
+    setSaving(id);
+    setList((l) => l?.map((c) => (c.id === id ? { ...c, selected } : c)) ?? l);
+    const r = await setCalendarSelected(id, selected);
+    setSaving(null);
+    if (!r.ok) {
+      setError(r.error);
+      setList((l) => l?.map((c) => (c.id === id ? { ...c, selected: !selected } : c)) ?? l);
+    } else onChanged(selected ? `Planning around “${name}” too.` : `“${name}” no longer counts.`);
+  };
+  return (
+    <div ref={box} className="relative">
+      <button onClick={show} aria-expanded={open} className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-ink-2 glass-chip hover:text-ink">
+        <CalendarDays className="size-3.5" /> Calendars
+      </button>
+      {open && (
+        <div className="absolute right-0 top-11 z-40 w-72 rounded-2xl border border-white/10 bg-[#0d1424]/95 p-3 shadow-2xl backdrop-blur">
+          <p className="mb-2 text-xs text-ink-3">Ticked calendars show their meetings here, and plans go around them.</p>
+          {!canRead ? (
+            <p className="text-sm text-ink-2">
+              <a href="/api/google/connect" className="font-semibold text-primary-hi underline">Reconnect Google</a> to see your calendars and meeting names.
+            </p>
+          ) : error ? (
+            <p className="text-sm text-danger-hi">{error}</p>
+          ) : !list ? (
+            <p className="flex items-center gap-2 text-sm text-ink-3"><Loader2 className="size-3.5 animate-spin" /> Loading your calendars…</p>
+          ) : (
+            <ul className="scroll-thin max-h-72 space-y-0.5 overflow-y-auto">
+              {list.map((c) => (
+                <li key={c.id}>
+                  <label className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm hover:bg-white/5">
+                    <input
+                      type="checkbox"
+                      checked={c.selected}
+                      disabled={saving === c.id}
+                      onChange={(e) => toggle(c.id, c.name, e.target.checked)}
+                      className="size-4 accent-[var(--color-primary,#1856ff)]"
+                    />
+                    <span className="size-2.5 shrink-0 rounded-full" style={{ background: c.color ?? "#888" }} aria-hidden />
+                    <span className="min-w-0 flex-1 truncate text-ink">{c.name}</span>
+                    {c.primary && <span className="text-[10px] text-ink-3">main</span>}
+                    {saving === c.id && <Loader2 className="size-3 animate-spin text-ink-3" />}
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** A task's done box on the calendar. */
 function DoneBox({ done: isDone, name, onClick, className, big = false }: { done: boolean; name: string; onClick: () => void; className?: string; big?: boolean }) {
@@ -1270,14 +1534,14 @@ function SlotDialog({
             <input type="date" aria-label="Day" value={day} onChange={(e) => setDay(e.target.value)} className={field} />
             <input type="time" aria-label="Start time" step={300} value={time} onChange={(e) => setTime(e.target.value)} className={field} />
           </div>
-          <p className="mt-1.5 text-xs text-ink-3">A moved slot is pinned: the planner works around it. Dragging it in Google Calendar does the same.</p>
+          <p className="mt-1.5 text-xs text-ink-3">A moved task is locked: the planner works around it, and locked tasks in the way are pushed later. Dragging it in Google Calendar locks it too.</p>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           <button type="button" onClick={onOpenTask} className={ghostBtn}>Open task</button>
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={onPin} disabled={saving} className={ghostBtn}>
-              {slot.pinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
-              {slot.pinned ? "Unpin" : "Pin here"}
+              {slot.pinned ? <PinOff className="size-4" /> : <Lock className="size-4" />}
+              {slot.pinned ? "Unlock (make it a suggestion)" : "Lock it here"}
             </button>
             <button
               type="button"

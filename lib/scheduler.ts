@@ -9,7 +9,7 @@ import { getDelegations } from "./delegation";
 import { getFrames } from "./frames";
 import {
   deleteEvent,
-  freeBusy,
+  busyTimes,
   googleConnected,
   GoogleNotConnected,
   googleStatus,
@@ -391,7 +391,7 @@ export async function runSchedule(opts: RunOptions = {}): Promise<ScheduleSummar
     const busy: Busy[] = [];
     if (connected) {
       try {
-        busy.push(...(await freeBusy(nowISO, horizonEnd, settings.busyCalendarIds)));
+        busy.push(...(await busyTimes(nowISO, horizonEnd, settings.busyCalendarIds)));
       } catch (err) {
         // Planning over meetings would be worse than not planning.
         return emptySummary(`Couldn't read your busy times from Google, so nothing was changed: ${err instanceof Error ? err.message : String(err)}`, {
@@ -646,7 +646,7 @@ export async function getWeek(start: string, tasks: Task[]): Promise<WeekData> {
     if (hit && Date.now() - hit.at < 60_000) busy = hit.busy;
     else {
       try {
-        busy = await freeBusy(from, to, settings.busyCalendarIds);
+        busy = await busyTimes(from, to, settings.busyCalendarIds);
         busyCache.set(key, { at: Date.now(), busy });
       } catch (err) {
         warnings.push(`Couldn't read busy times from Google: ${err instanceof Error ? err.message : String(err)}`);

@@ -104,7 +104,7 @@ export function parseSchedulerSettings(raw: unknown, strict = false): SchedulerS
   let busyCalendarIds = d.busyCalendarIds;
   if (r.busyCalendarIds !== undefined) {
     const list = r.busyCalendarIds;
-    if (!Array.isArray(list) || list.length > 10 || list.some((x) => typeof x !== "string" || !CAL_ID.test(x))) bad("calendar list");
+    if (!Array.isArray(list) || list.length > 30 || list.some((x) => typeof x !== "string" || !CAL_ID.test(x))) bad("calendar list");
     else busyCalendarIds = [...new Set(list as string[])];
   }
   let timeZone = d.timeZone;

@@ -8,6 +8,9 @@ import { TIME_ZONE } from "./config";
 //   calendar.app.created  create the "Mission Control" calendar and manage events on it.
 //                         Nothing else in your Google Calendar can be read or changed.
 //   calendar.freebusy     read only busy/free times of your calendars (no titles, no details).
+//   calendar.readonly     read your calendar list and your meetings (titles and times), so the
+//                         calendar shows what each meeting is and you can pick which calendars count.
+//                         Read only: nothing outside the Mission Control calendar is ever changed.
 //
 // Env: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, optional GOOGLE_REDIRECT_URI
 // (default: the site's origin + /api/google/callback).
@@ -17,7 +20,9 @@ import { TIME_ZONE } from "./config";
 export const GOOGLE_SCOPES = [
   "https://www.googleapis.com/auth/calendar.app.created",
   "https://www.googleapis.com/auth/calendar.freebusy",
+  "https://www.googleapis.com/auth/calendar.readonly",
 ];
+const READ_SCOPE = "https://www.googleapis.com/auth/calendar.readonly";
 export const CALENDAR_NAME = "Mission Control";
 export const STATE_COOKIE = "mc_google_state";
 /** Where the browser goes after connecting: "profile" or "calendar". */
@@ -81,6 +86,8 @@ export type GoogleStatus = {
   calendarId: string | null;
   connectedAt: string | null;
   lastError: string | null;
+  /** Meetings (with titles) and the calendar list can be read. False on a connection made before that was asked for. */
+  canReadEvents: boolean;
 };
 
 export async function googleStatus(): Promise<GoogleStatus> {
@@ -93,6 +100,7 @@ export async function googleStatus(): Promise<GoogleStatus> {
     calendarId: st.calendarId,
     connectedAt: st.connectedAt,
     lastError: st.lastError,
+    canReadEvents: !!st.refreshToken && st.scope.split(" ").includes(READ_SCOPE),
   };
 }
 
@@ -145,7 +153,7 @@ export async function exchangeCode(code: string, origin: string) {
   const granted = String(json.scope ?? "");
   const missing = GOOGLE_SCOPES.filter((s) => !granted.split(" ").includes(s));
   if (missing.length)
-    throw new Error("Some permissions were unticked on Google's screen. Connect again and leave both calendar boxes ticked.");
+    throw new Error("Some permissions were unticked on Google's screen. Connect again and leave every calendar box ticked.");
   const prev = await load();
   await save({
     refreshToken: (json.refresh_token as string | undefined) ?? prev.refreshToken,
@@ -245,7 +253,102 @@ export async function ensureCalendar(): Promise<string> {
   return cal.id;
 }
 
-export type Busy = { start: string; end: string };
+export type Busy = {
+  start: string;
+  end: string;
+  /** The meeting's title, when it can be read (empty with free/busy only). */
+  title?: string;
+  calendarId?: string;
+  /** The calendar's color in Google (#rrggbb). */
+  color?: string;
+};
+
+export type GoogleCalendar = { id: string; name: string; primary: boolean; color: string | null; canRead: boolean };
+
+/** Your calendars in Google (not the Mission Control one). Needs calendar.readonly. */
+export async function listCalendars(): Promise<GoogleCalendar[]> {
+  const st = await load();
+  const res = await api<{ items?: { id: string; summary?: string; summaryOverride?: string; primary?: boolean; backgroundColor?: string; accessRole?: string; hidden?: boolean }[] }>(
+    "/users/me/calendarList",
+    { query: { maxResults: "250" } },
+  );
+  return (res.items ?? [])
+    .filter((c) => c.id !== st.calendarId)
+    .map((c) => ({
+      id: c.id,
+      name: c.summaryOverride || c.summary || c.id,
+      primary: !!c.primary,
+      color: c.backgroundColor ?? null,
+      canRead: c.accessRole !== "freeBusyReader",
+    }))
+    .sort((a, b) => Number(b.primary) - Number(a.primary) || a.name.localeCompare(b.name));
+}
+
+type GEvent = {
+  status?: string;
+  summary?: string;
+  transparency?: string;
+  eventType?: string;
+  start?: { dateTime?: string; date?: string };
+  end?: { dateTime?: string; date?: string };
+  attendees?: { self?: boolean; responseStatus?: string }[];
+};
+
+/** Meetings on one calendar between two instants: timed, not cancelled, declined or marked free. */
+async function calendarEvents(calendarId: string, timeMin: string, timeMax: string, color: string | undefined): Promise<Busy[]> {
+  const out: Busy[] = [];
+  let pageToken: string | undefined;
+  for (let page = 0; page < 5; page++) {
+    const res = await api<{ items?: GEvent[]; nextPageToken?: string }>(`/calendars/${encodeURIComponent(calendarId)}/events`, {
+      query: { timeMin, timeMax, singleEvents: "true", orderBy: "startTime", maxResults: "250", ...(pageToken ? { pageToken } : {}) },
+    });
+    for (const e of res.items ?? []) {
+      if (e.status === "cancelled" || e.transparency === "transparent" || !e.start?.dateTime || !e.end?.dateTime) continue;
+      if (e.eventType === "workingLocation" || e.eventType === "birthday") continue;
+      if (e.attendees?.some((a) => a.self && a.responseStatus === "declined")) continue;
+      out.push({ start: new Date(e.start.dateTime).toISOString(), end: new Date(e.end.dateTime).toISOString(), title: e.summary || "Busy", calendarId, color });
+    }
+    pageToken = res.nextPageToken;
+    if (!pageToken) break;
+  }
+  return out;
+}
+
+/**
+ * Your meetings on these calendars, with titles when they can be read; free/busy times otherwise
+ * (an older connection, or a calendar shared with you as free/busy only).
+ */
+export async function busyTimes(timeMin: string, timeMax: string, calendarIds: string[]): Promise<Busy[]> {
+  const st = await load();
+  const ids = calendarIds.filter((id) => id && id !== st.calendarId);
+  if (!ids.length) return [];
+  if (!st.scope.split(" ").includes(READ_SCOPE)) return freeBusy(timeMin, timeMax, ids);
+  const cals = await listCalendars().catch(() => [] as GoogleCalendar[]);
+  const byId = new Map(cals.map((c) => [c.id, c]));
+  const primary = cals.find((c) => c.primary);
+  const fallback: string[] = [];
+  const lists = await Promise.all(
+    ids.map(async (id) => {
+      const cal = id === "primary" ? primary : byId.get(id);
+      if (cal && !cal.canRead) {
+        fallback.push(id);
+        return [];
+      }
+      try {
+        return await calendarEvents(id, timeMin, timeMax, cal?.color ?? undefined);
+      } catch (err) {
+        if (err instanceof GoogleApiError && (err.status === 403 || err.status === 404)) {
+          fallback.push(id);
+          return [];
+        }
+        throw err;
+      }
+    }),
+  );
+  const out = lists.flat();
+  if (fallback.length) out.push(...(await freeBusy(timeMin, timeMax, fallback)));
+  return out.sort((a, b) => a.start.localeCompare(b.start));
+}
 
 /** Busy times of these calendars between two instants. The Mission Control calendar is never counted. */
 export async function freeBusy(timeMin: string, timeMax: string, calendarIds: string[]): Promise<Busy[]> {
